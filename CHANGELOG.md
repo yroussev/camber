@@ -15,7 +15,13 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
 - [0.60.0 to 0.89.0](docs/changelog/changelog-0.60-0.89.md)
 - [0.1.0 to 0.59.0](docs/changelog/changelog-0.1-0.59.md)
 
-## [Unreleased]
+## [0.113.0] — 2026-12-06
+
+**0.113: `camber a2a`, an Agent2Agent server over the capability registry; MCP errors carry their notices; a stuck sensor no longer stops `camber report`; the LBNL RMV2.0 TOWT is the recommended hourly baseline (#280, #343, #323).** Another AI agent can now delegate analysis to CAMBER over A2A 1.0: `camber a2a` serves the skills `rcx-report` and `findings` from the same registry, allowlist, worker processes and caps as `camber mcp`, behind a bearer token, and every artifact carries the facts its summary cites in the `grounded-facts` extension (#280, provisional). A tool error, an MCP refusal or a failed A2A task now carries the notices that apply to its call, so a damaged registry's warning reaches the model with the error (#343). A sensor stuck at one value made `camber report` exit with `Too many bins for data range`; float rounding of its hourly means is now read as no change, which also fixes its outlier, flatline and stuck-run reads (#323). `towt_savings_hourly(..., model="towt_rmv2")` gives savings on LBNL's RMV2.0 TOWT, which was at least as accurate as CAMBER's TOWT on 450 Building Data Genome 2 meters; the default is unchanged.
+
+**Behaviour changes:** an MCP error's text may start with `NOTICE:` lines, error results gain `_meta["camber/banners"]`, and `Internal error` and `Invalid params` JSON-RPC errors may gain `data` (#343). Readings that differ by less than one part in 10^9 of their value now count as the same value in the quality and sensor-health reads, so a stuck sensor can score fewer outliers and a longer flatline than in 0.112 (#323).
+
+**Known issues, for 0.114:** `check_citations` has not moved since 0.112.0 and its targets (at most 1% false sentences kept, at most 10% true sentences removed) are still unmet (#344). RMV2.0's fit statistics and savings band are optimistic; results on it say so, and the band is to be calibrated before it could become the default. `camber a2a` is provisional; streaming, per-peer facility scopes and more skills are not offered yet (#280).
 
 ### Changed
 - **MCP errors carry the notices that apply to their call (#343).** A tool error

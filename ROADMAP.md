@@ -504,11 +504,15 @@ Version numbers are given only where a release is already planned.
     - [x] #294, #328, #332, #336, #338–#342 citation strength: facts the model sees, claims read against their facts, `not_judged`, never a checked claim;
     - [x] #319, #329, #334 research-only provenance in the stored part files;
     - [x] #322, #324–#326, #330, #331, #333, #335, #337 the 0.111 leftovers, the store lock, `structuredContent` hosts and page sizes.
+  - **0.113 — `camber a2a`, an A2A server over the capability registry** (released 2026-12-06). Closes #323, #343; #280 phase 1:
+    - [x] #280 phase 1: `camber a2a`, A2A 1.0 over JSON-RPC, the skills `rcx-report` and `findings`, the `grounded-facts` extension (provisional);
+    - [x] #343 MCP errors and failed A2A tasks carry the notices that apply;
+    - [x] #323 a stuck sensor no longer stops `camber report`;
+    - [x] the LBNL RMV2.0 TOWT is the recommended hourly baseline (opt-in `model="towt_rmv2"`).
 - **open-fdd integration (#22):** items 1–4 are built for 0.99 (above), at the file and process
   boundary; the shared findings format and the crosswalk stay drafts until the open-fdd
   maintainers have reviewed them.
-- **Next — 0.113:** an A2A server (#280) over the same capability registry, and the citation checker's open forms toward its targets (at most 1% false kept, 10% true removed). MCP Tasks (#279) is not scheduled yet.
-  - [x] #280 phase 1: `camber a2a`, A2A 1.0 over JSON-RPC, the skills `rcx-report` and `findings`, the `grounded-facts` extension (provisional);
+- **Next — 0.114:** the citation checker's open forms toward its targets (#344: at most 1% false kept, 10% true removed), and calibrating the RMV2.0 savings band. MCP Tasks (#279) is not scheduled yet.
   - [ ] #280 phase 2: streaming, per-peer facility scopes, more skills.
 
 
