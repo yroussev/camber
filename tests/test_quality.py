@@ -305,3 +305,16 @@ def test_shape_read_matches_pooled_on_symmetric_noise():
     vals[::200] = 500.0
     q = assess(_series(list(vals)), shape_aware=True)
     assert abs(q.shape_outlier_frac - q.outlier_frac) < 0.002
+
+
+def test_stuck_sensor_hourly_means_are_one_regime_not_an_error():
+    """#323: a stuck sensor's hourly means differ in the last bit (hours of 3 vs 4 samples)."""
+    idx = pd.date_range("2026-10-22 19:15", periods=240, freq="15min").delete([5, 50, 99, 150, 201])
+    hourly = pd.Series(89.6, index=idx).resample("1h").mean().dropna()
+    assert hourly.nunique() > 1  # the rounding the issue is about
+    plain = assess(hourly)
+    assert plain.outlier_frac == 0.0
+    assert plain.longest_flatline == len(hourly)  # one stuck run, not broken by rounding
+    q = assess(hourly, regime_aware=True)
+    assert q.n_regimes == 1
+    assert q.regime_outlier_frac == 0.0

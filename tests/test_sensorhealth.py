@@ -256,3 +256,15 @@ def test_spiking_sensor_on_a_healthy_plant_is_still_untrusted():
     bad.iloc[::4] = 0.0  # 25 % scattered dropouts to zero
     t = sensor_trust(bad, Role.HW_DIFF_PRESS)
     assert t.verdict == "untrusted" and "outliers" in t.flags
+
+
+def test_stuck_run_survives_hourly_mean_rounding():
+    """#323: a stuck stretch of hourly means (3- and 4-sample hours) is one run, not many."""
+    from camber.sensorhealth import _value_runs
+
+    idx = pd.date_range("2026-10-22", periods=4 * 48, freq="15min").delete([5, 50, 99, 150])
+    hourly = pd.Series(89.6, index=idx).resample("1h").mean().dropna()
+    assert hourly.nunique() > 1
+    runs = _value_runs(hourly)
+    assert len(runs) == 1
+    assert runs["hours"].iloc[0] == 48.0

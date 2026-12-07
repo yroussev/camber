@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .ingest.quality import _MAD_Z_CUTOFF, _shape_outlier_flags, assess
+from .ingest.quality import _MAD_Z_CUTOFF, _shape_outlier_flags, _value_changed, assess
 from .model.roles import STATUS_ROLES, Role
 from .units import PERCENT_ROLES
 
@@ -404,7 +404,7 @@ def _gated_flatline_frac(series: pd.Series, gate: pd.Series) -> float | None:
     if len(on) < _MIN_GATED:
         return None
     seg = (~g).cumsum()[g].reindex(on.index)  # one id per contiguous gated stretch
-    changed = on.ne(on.shift()) | seg.ne(seg.shift())
+    changed = _value_changed(on) | seg.ne(seg.shift())
     longest = int(changed.cumsum().value_counts().max())
     return longest / len(on)
 
@@ -611,7 +611,7 @@ def _value_runs(series: pd.Series, gate=None, *, join=False) -> pd.DataFrame:
         if full.empty or not isinstance(full.index, pd.DatetimeIndex):
             return pd.DataFrame(columns=["start", "end", "n", "value", "hours"])
         g = pd.Series(gate).reindex(full.index).fillna(False).astype(bool)
-        rid = full.ne(full.shift()).cumsum()[g]  # runs over every sample, counted on gated ones
+        rid = _value_changed(full).cumsum()[g]  # runs over every sample, counted on gated ones
         on = full[g]
         if on.empty:
             return pd.DataFrame(columns=["start", "end", "n", "value", "hours"])
@@ -636,7 +636,7 @@ def _value_runs(series: pd.Series, gate=None, *, join=False) -> pd.DataFrame:
     s = s.dropna()
     if s.empty or not isinstance(s.index, pd.DatetimeIndex):
         return pd.DataFrame(columns=["start", "end", "n", "value", "hours"])
-    changed = s.ne(s.shift())
+    changed = _value_changed(s)
     if seg is not None:
         sg = seg.reindex(s.index)
         changed = changed | sg.ne(sg.shift())

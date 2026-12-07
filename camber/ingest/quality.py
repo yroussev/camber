@@ -90,6 +90,9 @@ _MAD_SCALE = 0.6745
 # more than half the values are identical -- common for near-constant BAS points
 # with an occasional spike, where plain MAD would miss the spike entirely.
 _MEANAD_SCALE = 1.253314
+# A difference this small relative to the values is float rounding, not a change: the hourly means
+# of a stuck sensor differ in the last bit when hours hold different sample counts (#323).
+_FLAT_REL = 1e-9
 
 # ---------------------------------------------------------------------------------------------
 # Two-regime split gates. A split is claimed only when ALL THREE pass, because each rules out a
@@ -118,6 +121,13 @@ def infer_freq(index: pd.DatetimeIndex):
     return mode.iloc[0] if len(mode) else diffs.median()
 
 
+def _deviation(values: np.ndarray, centre: float) -> np.ndarray:
+    """``values - centre``, with differences that are only float rounding set to 0 (#323)."""
+    dev = values - centre
+    dev[np.abs(dev) <= _FLAT_REL * abs(centre)] = 0.0
+    return dev
+
+
 def _mad_z(values: np.ndarray) -> np.ndarray:
     """Modified z-score per point; all-zero only when the series is truly constant.
 
@@ -125,14 +135,15 @@ def _mad_z(values: np.ndarray) -> np.ndarray:
     when MAD is 0 (>50% identical values) so a spike against a near-constant
     baseline is still caught. Returns zeros only when there is no spread at all.
     """
-    med = np.median(values)
-    dev = np.abs(values - med)
+    med = float(np.median(values))
+    signed = _deviation(values, med)
+    dev = np.abs(signed)
     mad = np.median(dev)
     if mad > 0:
-        return _MAD_SCALE * (values - med) / mad
+        return _MAD_SCALE * signed / mad
     mean_ad = np.mean(dev)
     if mean_ad > 0:
-        return (values - med) / (_MEANAD_SCALE * mean_ad)
+        return signed / (_MEANAD_SCALE * mean_ad)
     return np.zeros_like(values, dtype="float64")
 
 
@@ -161,7 +172,9 @@ def _otsu_threshold(values: np.ndarray):
     lo_p, hi_p = np.percentile(v, _REGIME_WINSOR)
     w = np.clip(v, lo_p, hi_p)
     lo, hi = float(w.min()), float(w.max())
-    if not np.isfinite(lo) or not np.isfinite(hi) or hi <= lo:
+    if not np.isfinite(lo) or not np.isfinite(hi):
+        return None
+    if hi - lo <= _FLAT_REL * max(abs(lo), abs(hi)):
         return None
     counts, edges = np.histogram(w, bins=_REGIME_BINS, range=(lo, hi))
     total = counts.sum()
@@ -289,8 +302,7 @@ def _two_sided_z(values: np.ndarray, scale_floor: float | None) -> np.ndarray:
     does (meanAD when a side's MAD is 0) and applies the same ``scale_floor``. For a symmetric
     series both side-MADs equal the pooled MAD, so the score matches the pooled one.
     """
-    med = np.median(values)
-    dev = values - med
+    dev = _deviation(values, float(np.median(values)))
     z = np.zeros_like(values, dtype="float64")
     for side, pool in ((dev > 0, dev >= 0), (dev < 0, dev <= 0)):
         if not side.any():
@@ -317,13 +329,27 @@ def _shape_outlier_flags(
     return pooled & two_sided
 
 
+def _value_changed(s: pd.Series) -> pd.Series:
+    """True where a non-null value differs from the one before it by more than float rounding.
+
+    The first sample counts as a change, as ``s.ne(s.shift())`` does. Shared with the stuck-run
+    reads in :mod:`camber.sensorhealth`, so a stuck sensor's hourly means stay one run (#323).
+    """
+    v = s.to_numpy(dtype="float64")
+    changed = np.ones(len(v), dtype=bool)
+    changed[1:] = np.abs(np.diff(v)) > _FLAT_REL * np.maximum(np.abs(v[1:]), np.abs(v[:-1]))
+    return pd.Series(changed, index=s.index)
+
+
 def longest_flatline(series: pd.Series) -> int:
-    """Length of the longest run of identical consecutive (non-null) values."""
+    """Length of the longest run of identical consecutive (non-null) values.
+
+    Values that differ only by float rounding count as identical (#323).
+    """
     s = series.dropna()
     if s.empty:
         return 0
-    changed = s.ne(s.shift())
-    run_id = changed.cumsum()
+    run_id = _value_changed(s).cumsum()
     return int(run_id.value_counts().max())
 
 

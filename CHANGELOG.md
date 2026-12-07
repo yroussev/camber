@@ -66,6 +66,15 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   official `a2a-sdk` (1.3.1) is a test client only, in its own `a2a-test` extra (not in `dev`);
   the round trip with it skips without it, and one CI leg (Python 3.13) installs it.
 
+### Fixed
+- **A stuck sensor no longer stops `camber report` (#323).** The hourly means of a sensor stuck
+  at one value differ in the last bit when some hours hold fewer samples, and the quality read
+  treated that rounding as spread. `camber report --layout rcx` exited 1 with `Too many bins for
+  data range` once such a point had a day of history. The same rounding also flagged some of the
+  stuck readings as outliers and broke the stuck run into short pieces, so the flatline and
+  stuck-run reads under-counted it. Differences within one part in 10^9 of the value are now read
+  as no change, in the outlier, flatline, stuck-run and regime reads alike.
+
 ## [0.112.0] — 2026-11-21
 
 **0.112: `check_citations` judges what a sentence says, measured on 1,082 host-written drafts, and research-only data is refused wherever it is copied (#294, #319, #322, #324–#326, #328–#342).** In 0.111 `check_citations` checked that cited fact ids existed and that their figures appeared, so a wrong sentence that reused a cited figure passed as "supported". It now reads each sentence against the facts it cites: figures with their units and clauses, negation, direction, ranks, verdicts, sets ("both", "each", "all", "of those"), stretches of time, coverage, reasons and counts. A sentence whose figures appear but whose claim no fact makes is `unsupported_claim`; a claim that the text was checked or verified is never supported; and text it does not read is reported as `not_judged`, never as a pass (#294, #328, #332, #336, #338–#342). Every tool result now carries its facts where the model sees them, in a third text block and in `structuredContent`'s first key `camber`, so hosts that hide `_meta` or pass only `structuredContent` show them (#294, #331). Facts were rewritten to state what hosts quote: a finding's totals, thresholds, gates and hour counts, a rule's inputs and verdict levels, a point's trust reading, drift's reason, why a cost is null. Research-only provenance now lives in the stored part files, so a partial, renamed or altered copy is refused, and `camber datasets provenance` lists what each facility carries (#319, #329, #334). The store lock holds across a host and a container on one bind mount and against a paused writer (#325, #330, #335); a momentary registry read failure no longer changes an answer (#324); default pages fit a host's tool-output limit (#333).
