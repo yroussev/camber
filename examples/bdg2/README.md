@@ -19,6 +19,7 @@ python examples/bdg2/fetch.py      # metadata, weather and the CLEANED electrici
 python examples/bdg2/run_mv.py
 python examples/bdg2/benchmark.py  # G14 acceptance across ~2,000 buildings (whole days only)
 python examples/bdg2/savings_benchmark.py  # placebo band coverage + injected savings/steps/static factors
+python examples/bdg2/hourly_baselines.py   # CAMBER TOWT vs LBNL RMV2.0 TOWT, 2016 -> 2017 (--jobs 8)
 ```
 
 `savings_benchmark.py` (2016 baseline, 2017 reporting) scores the **savings** rather than the fit:

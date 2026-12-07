@@ -6,6 +6,11 @@ like-for-like comparison with the LBNL reference. Default CAMBER TOWT
 (:func:`camber.mandv.towt.fit_towt`) and :func:`~camber.mandv.towt.towt_lbnl_config` are
 unchanged.
 
+**The recommended hourly baseline** (0.113): on real meters it is at least as accurate as
+CAMBER's TOWT, but its in-sample fit statistics are optimistic (docs/MANDV.md, "Choosing an
+hourly baseline"). :func:`camber.mandv.caltrack.towt_savings_hourly` fits it with
+``model="towt_rmv2"``.
+
 **Name: "TOWT (LBNL RMV2.0 variant)"** (:mod:`camber.mandv.names`, code ``towt_rmv2``).
 
 What RMV2.0 does, function by function (line numbers in ``R/towt_baseline.R`` at ``979a963``):
@@ -196,13 +201,19 @@ class TOWTRMV2Model:
     n_obs: int = 0
     n_temp_screened: int = 0
     kind: str = field(default="towt_rmv2", init=False)
+    # 0.113: the rank of the shared design (one local fit's parameters), the count the savings
+    # band uses, and the fit's (mode x temperature cell) support for the coverage check
+    n_params: int = 0
+    _fit_record: object = field(default=None, repr=False, compare=False)
 
     # ---- serialisation ----------------------------------------------------------------------
     def as_dict(self) -> dict:
         """A JSON-safe dict from which :meth:`from_dict` rebuilds an identical model."""
         from ._temperature import bounds_to_json
+        from .coverage import _FitRecord
 
         tb = self.temp_bounds
+        rec = self._fit_record
         return {
             "type": "TOWTRMV2Model",
             "kind": self.kind,
@@ -219,12 +230,15 @@ class TOWTRMV2Model:
             "temp_bounds": bounds_to_json(tb),  # an infinite end as None (strict JSON)
             "n_obs": int(self.n_obs),
             "n_temp_screened": int(self.n_temp_screened),
+            "n_params": int(self.n_params),
+            "fit_record": rec.as_dict() if isinstance(rec, _FitRecord) else None,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> TOWTRMV2Model:
         """Rebuild a model written by :meth:`as_dict`."""
         from ._temperature import bounds_from_json
+        from .coverage import _FitRecord
 
         occ = d.get("occ_bins")
         return cls(
@@ -240,6 +254,8 @@ class TOWTRMV2Model:
             temp_bounds=bounds_from_json(d.get("temp_bounds")),
             n_obs=int(d.get("n_obs", 0)),
             n_temp_screened=int(d.get("n_temp_screened", 0)),
+            n_params=int(d.get("n_params", 0)),
+            _fit_record=_FitRecord.from_dict(d.get("fit_record")),
         )
 
     # ---- prediction -------------------------------------------------------------------------
@@ -536,6 +552,9 @@ def fit_towt_rmv2(
     centres = idx[pos]
     W = np.column_stack([lbnl_time_weights(idx, c, timescale_days=timescale_days) for c in centres])
     betas = _local_betas(X, np.searchsorted(bins, tow), len(bins), y, W)
+    from .coverage import _safe, _towt_fit_record
+
+    p = int(np.linalg.matrix_rank(X))
     return TOWTRMV2Model(
         bins=bins,
         breakpoints=breakpoints,
@@ -549,4 +568,11 @@ def fit_towt_rmv2(
         temp_bounds=None if temp_bounds is None else (float(bounds[0]), float(bounds[1])),
         n_obs=len(y),
         n_temp_screened=n_screened,
+        n_params=p,
+        # the coverage check reads hour-of-week cells, so only hour-of-week models record them
+        _fit_record=(
+            _safe(_towt_fit_record, tow, t, breakpoints, occ_bins, n=len(y), p=p)
+            if m == 60
+            else None
+        ),
     )

@@ -746,6 +746,12 @@ CHANGELOG entry, without a deprecation window) until they are declared stable.
   `rmv2_centres`, `rmv2_occupied_intervals`); the registry row `towt_rmv2` and the reference
   `lbnl-rmv2`. Its defaults follow RMV2.0 1.1.0 and may change, with a CHANGELOG entry, if that
   reference is found to differ.
+- **The RMV2.0 TOWT in hourly savings** (0.113), additive and provisional: the keyword-only
+  `model=` (`"towt"`, the default, or `"towt_rmv2"`; `mandv.caltrack.HOURLY_MODELS`) and
+  `units=` of `towt_savings_hourly`; its `clip_negative=` default of `None` (each model's own
+  rule: off for `"towt"`, as before); the trailing field `TOWTHourlyResult.baseline_model`; and
+  `TOWTRMV2Model.n_params` with the `as_dict` keys `n_params` and `fit_record`. With the default
+  model every number is unchanged.
 - **Condenser-water flow, chilled-water loops and chiller capacity** (0.106; #183, #184),
   additive and provisional: the role `cw_flow`; `camber.model.equipclass.is_chw_loop`; the
   `chiller_staging_fleet` parameter `capacity_kw` (a number or an `{equip: kW}` map) and its

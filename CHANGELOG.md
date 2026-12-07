@@ -31,6 +31,18 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   TypeScript SDK's client does), and an error object would fail that check and hide the error.
   **Behaviour change for MCP clients:** an error's text may start with `NOTICE:` lines, error
   results gain `_meta["camber/banners"]`, and those JSON-RPC errors may gain `data`.
+- **The LBNL RMV2.0 TOWT is the recommended hourly baseline.** It is LBNL's own reference TOWT,
+  which CAMBER reproduces to 1e-8, and on 450 Building Data Genome 2 meters, fitted on 2016 and
+  predicting 2017, it was at least as accurate as CAMBER's TOWT (median hourly CV(RMSE) 27.9 %
+  against 29.4 %, better on 57 % of meters). `towt_savings_hourly(..., model="towt_rmv2")` now
+  gives savings on it (`units=` for Celsius data). Its fit statistics are optimistic: its local
+  fits follow the baseline closely, so its in-sample CV(RMSE) ran about a fifth lower for the same
+  prediction error, twice as many meters met the G14 gate, and its savings band covered a zero
+  saving less often (14 % against 20 % in the placebo). Every result on it carries a caveat
+  saying so. **No default changed:** `towt_savings_hourly` still fits CAMBER's TOWT unless asked.
+  `TOWTHourlyResult.baseline_model` names the model fitted, and `TOWTRMV2Model` gains `n_params`
+  and the fit's support record, so the extrapolation check grades it. See docs/MANDV.md
+  ("Choosing an hourly baseline") and `examples/bdg2/hourly_baselines.py`.
 - **`CapabilityError.banners` (#343).** `Registry.call` attaches to every error the notices that
   apply to the call however it ended, and `camber mcp`'s worker processes carry them back.
 

@@ -40,6 +40,16 @@ from .nonroutine import residual_outliers
 from .stats import SavingsResult, avoided_energy_savings, cv_rmse_max_for, fit_stats
 from .sufficiency import InsufficientBaseline, baseline_need
 from .towt import TOWTAtIndex, _check_unseen, fit_towt, hour_of_week
+from .towt_rmv2 import fit_towt_rmv2
+
+#: The baselines :func:`towt_savings_hourly` fits (0.113): CAMBER's TOWT and the LBNL RMV2.0 one.
+HOURLY_MODELS = ("towt", "towt_rmv2")
+_RMV2_FIT_CAVEAT = (
+    "RMV2.0 TOWT: its local fits follow the baseline period closely, so its baseline CV(RMSE), "
+    "the G14 gate and this band are optimistic; on real meters (BDG2, 2016 to 2017) its fit "
+    "statistics were about a fifth lower than CAMBER's TOWT for the same prediction error, and "
+    "its 90% band covered a zero saving less often. Read the band as a lower bound"
+)
 
 
 @dataclass
@@ -186,8 +196,10 @@ class TOWTHourlyResult:
     """Hourly NMEC savings on a TOWT baseline, plus the fit and the shape of the model (the result
     of :func:`towt_savings_hourly`; called ``HourlyNMECResult`` before 0.105).
 
-    ``model`` (0.105) is the fitted :class:`~camber.mandv.towt.TOWTModel`, so the baseline can be
-    projected again (``model.predict(index, temp)``); it is not part of :meth:`as_dict`."""
+    ``model`` (0.105) is the fitted :class:`~camber.mandv.towt.TOWTModel` (or, with
+    ``baseline_model="towt_rmv2"``, :class:`~camber.mandv.towt_rmv2.TOWTRMV2Model`), so the
+    baseline can be projected again (``model.predict(index, temp)``); it is not part of
+    :meth:`as_dict`."""
 
     baseline_cv_rmse: float
     baseline_nmbe: float
@@ -203,6 +215,7 @@ class TOWTHourlyResult:
     baseline_rho: float | None = None
     n_non_routine_days_excluded: int = 0
     model: Any = field(default=None, repr=False, compare=False)
+    baseline_model: str = "towt"  # 0.113: which TOWT was fitted (HOURLY_MODELS)
 
     def as_dict(self) -> dict:
         """Return the result (with the nested savings, without the model) as a plain dict."""
@@ -232,7 +245,9 @@ def towt_savings_hourly(
     extrapolation: ExtrapolationPolicy | None = None,
     timezone: str | None = None,
     unseen: str = "raise",
-    clip_negative: bool = False,
+    clip_negative: bool | None = None,
+    model: str = "towt",
+    units: str = "degF",
 ) -> TOWTHourlyResult:
     """Hourly NMEC / IPMVP Option-C avoided energy on a **TOWT** baseline.
 
@@ -287,7 +302,31 @@ def towt_savings_hourly(
     :func:`~camber.mandv.intervalfit.hourly_energy_vs_temp`); without it duplicate stamps are
     averaged into one hour. Implausible temperatures are treated as missing. The savings caveats
     count what either step merged or dropped.
+
+    **The baseline model** (0.113, opt-in). ``model="towt"`` (the default) is the CAMBER TOWT
+    above. ``model="towt_rmv2"`` fits the LBNL RMV2.0 TOWT
+    (:func:`camber.mandv.towt_rmv2.fit_towt_rmv2`, hour-of-week intervals), the recommended
+    hourly baseline (docs/MANDV.md); ``units`` is the temperature unit it needs for its fixed
+    knots (``"degF"`` or ``"degC"``), and ``n_temp_segments`` / ``occ_split`` do not apply to it.
+    Its prediction averages local fits weighted toward the end of the baseline (see that
+    function's horizon note). Its band uses the same G14 expression, counting the parameters of
+    one local fit (the rank of the shared design): the ensemble has no single parameter count.
+    Its local fits follow the baseline closely, so its baseline CV(RMSE), the G14 gate and the
+    band are optimistic, and every result says so in a caveat (docs/MANDV.md, "Choosing an hourly
+    baseline").
+    ``clip_negative`` defaults to each model's own rule: off for ``"towt"``, and for
+    ``"towt_rmv2"`` RMV2.0's clipping of every local prediction at zero.
     """
+    if model not in HOURLY_MODELS:
+        raise ValueError(f"model must be one of {HOURLY_MODELS}, got {model!r}")
+    if clip_negative is None:
+        clip_negative = model == "towt_rmv2"
+
+    def fit(energy, oat):
+        if model == "towt_rmv2":
+            return fit_towt_rmv2(energy, oat, units=units)
+        return fit_towt(energy, oat, n_temp_segments=n_temp_segments, occ_split=occ_split)
+
     kw: dict[str, Any] = {"rate_is_energy_rate": rate_is_energy_rate, "timezone": timezone}
     base = hourly_energy_vs_temp(baseline_energy, baseline_temp, **kw)
     notes = _frame_caveats(base, "baseline")
@@ -301,9 +340,7 @@ def towt_savings_hourly(
 
     excluded = 0
     if exclude_non_routine:
-        m0 = fit_towt(
-            base["energy"], base["oat"], n_temp_segments=n_temp_segments, occ_split=occ_split
-        )
+        m0 = fit(base["energy"], base["oat"])
         resid = base["energy"].to_numpy() - m0.predict(base.index, base["oat"].to_numpy())
         # screen whole days: an NRE is a day-level event (a shutdown, an occupancy change), and
         # trimming single hours on residual size would quietly narrow the uncertainty band
@@ -315,13 +352,11 @@ def towt_savings_hourly(
             base = base[keep]
             _require_bin_coverage(base.index, min_obs_per_bin, allow_missing=allow_missing)
 
-    model = fit_towt(
-        base["energy"], base["oat"], n_temp_segments=n_temp_segments, occ_split=occ_split
-    )
+    fitted = fit(base["energy"], base["oat"])
     st = fit_stats(
         base["energy"].to_numpy(),
-        model.predict(base.index, base["oat"].to_numpy()),
-        model.n_params,
+        _predict_fit(fitted, base.index, base["oat"].to_numpy(), clip_negative),
+        fitted.n_params,
         cv_rmse_max=cv_rmse_max_for("hourly"),
         time_index=base.index,
     )
@@ -330,27 +365,29 @@ def towt_savings_hourly(
     notes += _frame_caveats(rep, "reporting")
     if rep.empty:
         raise ValueError("no usable reporting-period data")
-    if not allow_missing and not model.covers(rep.index):
+    if not allow_missing and not fitted.covers(rep.index):
         raise ValueError(
             "the baseline does not cover the reporting period's hour-of-week schedule; "
             "projecting anyway would silently under-predict the baseline (see TOWTModel.predict)"
         )
 
     savings = avoided_energy_savings(
-        TOWTAtIndex(model, rep.index, unseen=unseen, clip_negative=clip_negative),
+        TOWTAtIndex(fitted, rep.index, unseen=unseen, clip_negative=clip_negative),
         rep["oat"].to_numpy(),
         rep["energy"].to_numpy(),
         cv_rmse=st.cv_rmse,
         n_baseline=st.n,
-        p_baseline=model.n_params,
+        p_baseline=fitted.n_params,
         confidence=confidence,
         rho=st.rho_lag1,
         extrapolation=extrapolation,
     )
-    if len(model.bins) < 168:
+    if len(fitted.bins) < 168:
         savings.caveats.append(
-            f"the baseline covers {len(model.bins)} of 168 hour-of-week bins (unseen='fallback')"
+            f"the baseline covers {len(fitted.bins)} of 168 hour-of-week bins (unseen='fallback')"
         )
+    if model == "towt_rmv2":
+        savings.caveats.append(_RMV2_FIT_CAVEAT)
     savings.caveats.extend(notes)
 
     return TOWTHourlyResult(
@@ -358,17 +395,25 @@ def towt_savings_hourly(
         baseline_nmbe=st.nmbe,
         baseline_r2=st.r2,
         baseline_n=st.n,
-        baseline_p=model.n_params,
-        n_tow_bins=int(len(model.bins)),
-        occ_split=bool(model.split),
-        n_temp_segments=int(len(model.breakpoints) - 1),
+        baseline_p=fitted.n_params,
+        n_tow_bins=int(len(fitted.bins)),
+        occ_split=bool(fitted.split) if model == "towt" else fitted.occ_bins is not None,
+        n_temp_segments=int(len(fitted.breakpoints) - 1),
         savings=savings,
         baseline_accepted=bool(st.accept),
         cv_rmse_max=cv_rmse_max_for("hourly"),
         baseline_rho=st.rho_lag1,
         n_non_routine_days_excluded=excluded,
-        model=model,
+        model=fitted,
+        baseline_model=model,
     )
+
+
+def _predict_fit(model, index, temp, clip_negative: bool) -> np.ndarray:
+    """The baseline's prediction over its own hours, with the clipping its projection will use."""
+    if getattr(model, "kind", None) == "towt_rmv2":
+        return model.predict(index, temp, clip_negative=clip_negative)
+    return model.predict(index, temp)
 
 
 def _require_bin_coverage(index, min_obs_per_bin: int, *, allow_missing: bool = False) -> None:

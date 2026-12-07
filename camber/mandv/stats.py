@@ -680,6 +680,13 @@ def _predict_count_caveats(counts) -> list:
             f"{n_clip} negative baseline projection(s) were set to zero (clip_negative=True); "
             "the uncertainty band is computed on the unclipped projection"
         )
+    n_local = int(counts.get("n_local_clipped", 0))
+    if n_local:
+        # 0.113: the RMV2.0 TOWT clips each local fit at zero before averaging them (#178)
+        out.append(
+            f"{n_local} reporting row(s) had at least one RMV2.0 local fit clipped at zero before "
+            "the local fits were averaged"
+        )
     return out
 
 

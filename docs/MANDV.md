@@ -1241,8 +1241,10 @@ reach).
 ### TOWT (LBNL RMV2.0 variant) (0.105, #165)
 
 `camber.mandv.towt_rmv2.fit_towt_rmv2(energy, temp)` reimplements RMV2.0 1.1.0's `makeBaseline`
-(`R/towt_baseline.R` at commit `979a963`, LBNL-ETA/RMV2.0). It is opt-in, and every other TOWT
-is unchanged. Each step was read from the R source; the line numbers refer to that file:
+(`R/towt_baseline.R` at commit `979a963`, LBNL-ETA/RMV2.0). Since 0.113 it is the recommended
+hourly baseline (see [Choosing an hourly baseline](#choosing-an-hourly-baseline-0113)), and
+`towt_savings_hourly(..., model="towt_rmv2")` gives savings on it. It is still opt-in: no default
+changed. Each step was read from the R source; the line numbers refer to that file:
 
 | Step | RMV2.0 | Lines |
 |---|---|---|
@@ -1331,6 +1333,49 @@ itself behaves, not a CAMBER departure.
   (`towt_lbnl_config()`), which ignores the earlier seasons. On a synthetic two-year series with
   a shorter summer schedule, fitting the first year and predicting the second gives an hourly
   CV(RMSE) of about 14.8 % with this variant, against 18.1 % with that single fit.
+- On real meters over a whole following year (next section), it was about as accurate as the
+  unweighted TOWT, and a little better on most meters.
+
+### Choosing an hourly baseline (0.113)
+
+**Use the RMV2.0 TOWT** (`fit_towt_rmv2`, or `towt_savings_hourly(..., model="towt_rmv2")`) for
+an hourly baseline. It is LBNL's own reference TOWT, reproduced to 1e-8 (above), so its
+predictions can be set beside other tools tested against that reference. On real meters it is at
+least as accurate as CAMBER's unweighted TOWT. The defaults have not changed:
+`towt_savings_hourly` still fits CAMBER's TOWT unless `model="towt_rmv2"` is passed.
+
+**The evidence.** `examples/bdg2/hourly_baselines.py` fits both on 2016 and predicts 2017 for a
+seeded sample of 450 Building Data Genome 2 meters (300 electricity, 150 chilled water). Nothing
+was done to these buildings, so every 2017 difference is model error:
+
+| Across 450 meters (medians) | CAMBER TOWT | RMV2.0 TOWT |
+|---|---|---|
+| 2017 hourly CV(RMSE) (prediction error) | 29.4 % | 27.9 % |
+| 2017 \|NMBE\| | 7.1 % | 7.0 % |
+| Meters where RMV2.0 predicted better (CV / \|NMBE\|) | | 57 % / 60 % |
+| 2016 in-sample CV(RMSE) | 24.7 % | 19.9 % |
+| Meeting the G14 hourly gate | 26 % | 49 % |
+| 90 % band covering a zero saving (placebo) | 20 % | 14 % |
+
+On electricity alone the median 2017 CV(RMSE) is 23.5 % against 23.8 %, with RMV2.0 better on
+54 % of meters; on chilled water, 48.9 % against 48.7 %, better on 63 %.
+
+**Its fit statistics flatter it.** Its local fits follow the baseline period closely, so its
+in-sample CV(RMSE) is about a fifth lower than CAMBER's TOWT for the same prediction error. Two
+things follow, and every `towt_savings_hourly` result on it says so in a caveat:
+
+- **The G14 gate is easier to meet.** Twice as many meters met it, with no gain in accuracy. Do
+  not read a met gate as a better baseline.
+- **The savings band is narrower, and covers less often.** It uses the same G14 expression,
+  counting one local fit's parameters, since the ensemble has no single parameter count. Every
+  CAMBER band under-covers on BDG2, where buildings change from one year to the next (see
+  docs/VALIDATION.md, the BDG2 placebo), but this one more than CAMBER's TOWT. Read it as a lower
+  bound. Calibrating it is open work.
+
+**When to use CAMBER's TOWT instead.** Use `fit_towt` (the default of `towt_savings_hourly`) when
+the uncertainty band is the deliverable and must not be the narrower one, or when a baseline
+must be judged by the G14 gate. Its `unseen="fallback"`, knot and weighting options (above) do
+not apply to the RMV2.0 variant.
 
 ## Change-point + driver models
 

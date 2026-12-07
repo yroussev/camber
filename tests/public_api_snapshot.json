@@ -1286,6 +1286,7 @@
   ],
   "camber.mandv.caltrack": [
     "DailyNMECResult",
+    "HOURLY_MODELS",
     "HourlyNMECResult",
     "NMECResult",
     "TOWTHourlyResult",
