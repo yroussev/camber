@@ -232,6 +232,9 @@ def test_a_live_claim_of_this_kernel_is_not_taken_over_when_flock_excludes_nothi
 ):
     """Two processes of one container on a Docker Desktop bind mount both get the flock; the
     second must still wait for the first's claim, not take it over as dead."""
+    # the sleeper writes no heartbeat: with the quick 0.5 s staleness, a runner that stalled for
+    # 0.2 s between two polls saw the claim go stale before the 0.3 s wait ran out
+    monkeypatch.setattr(_lock, "CLAIM_STALE", 30.0)
     root = str(tmp_path)
     path = os.path.join(root, _lock.CLAIM_FILE)
     rec = {**_here(sleeper.pid), "host": "here", "since": "x", "token": "t"}
@@ -239,7 +242,7 @@ def test_a_live_claim_of_this_kernel_is_not_taken_over_when_flock_excludes_nothi
         json.dump(rec, fh)
     with pytest.raises(StoreLocked) as ei:
         with store_lock(root, timeout=0.3):
-            # seen once on a CI runner, not reproduced: say why the claim looked gone
+            # say why the claim looked gone
             pytest.fail(
                 "took over the claim of a live process: "
                 f"poll={sleeper.poll()} state={_lock.process_state(rec)} "
