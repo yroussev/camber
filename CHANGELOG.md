@@ -15,6 +15,19 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
 - [0.60.0 to 0.89.0](docs/changelog/changelog-0.60-0.89.md)
 - [0.1.0 to 0.59.0](docs/changelog/changelog-0.1-0.59.md)
 
+## [Unreleased]
+
+### Changed
+- **The t of a band between table rows is the exact quantile.** `_t_value` took the next row *up*
+  of its 80/90/95 % table for a df between rows: a smaller t and a narrower band, against its own
+  comment (a monthly model's 7 df read t(10), 1.812 at 90 %, for 1.895). It now takes the exact
+  Student-t quantile off the table. Bands whose df is not a table row widen slightly: about 0.25 %
+  at df near 360 (a daily year), 1.4 % at df 32, 4.6 % at df 7. `SavingsResult` gains `df`, the
+  degrees of freedom of its t, so `apply_adjustments` recovers a band's variance with the same t.
+  The shared M&V test vectors (`examples/mv_vectors/expected.json`) are regenerated: their
+  `abs_uncertainty` and `fsu` widen with it, by 0.1 to 7 % (the most for 12-month fits, whose
+  df is smallest: 6 df read t(10), 1.812, for 1.943), and nothing else moves.
+
 ## [0.113.0] — 2026-12-06
 
 **0.113: `camber a2a`, an Agent2Agent server over the capability registry; MCP errors carry their notices; a stuck sensor no longer stops `camber report`; the LBNL RMV2.0 TOWT is the recommended hourly baseline (#280, #343, #323).** Another AI agent can now delegate analysis to CAMBER over A2A 1.0: `camber a2a` serves the skills `rcx-report` and `findings` from the same registry, allowlist, worker processes and caps as `camber mcp`, behind a bearer token, and every artifact carries the facts its summary cites in the `grounded-facts` extension (#280, provisional). A tool error, an MCP refusal or a failed A2A task now carries the notices that apply to its call, so a damaged registry's warning reaches the model with the error (#343). A sensor stuck at one value made `camber report` exit with `Too many bins for data range`; float rounding of its hourly means is now read as no change, which also fixes its outlier, flatline and stuck-run reads (#323). `towt_savings_hourly(..., model="towt_rmv2")` gives savings on LBNL's RMV2.0 TOWT, which was at least as accurate as CAMBER's TOWT on 450 Building Data Genome 2 meters; the default is unchanged.

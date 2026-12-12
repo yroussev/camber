@@ -752,6 +752,11 @@ CHANGELOG entry, without a deprecation window) until they are declared stable.
   rule: off for `"towt"`, as before); the trailing field `TOWTHourlyResult.baseline_model`; and
   `TOWTRMV2Model.n_params` with the `as_dict` keys `n_params` and `fit_record`. With the default
   model every number is unchanged.
+- **The t of every band between table rows** (0.114): `_t_value` takes the exact Student-t
+  quantile for a df between the rows of its 80/90/95% table, where it took the next row up (a
+  smaller t). Bands whose df is not a table row widen: about 0.25% at df near 360, 1.4% at df
+  32, 7% at df 6 (a 12-month fit). Additive: the trailing field `SavingsResult.df`, the degrees
+  of freedom of the band's t.
 - **Condenser-water flow, chilled-water loops and chiller capacity** (0.106; #183, #184),
   additive and provisional: the role `cw_flow`; `camber.model.equipclass.is_chw_loop`; the
   `chiller_staging_fleet` parameter `capacity_kw` (a number or an `{equip: kW}` map) and its

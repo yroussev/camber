@@ -149,9 +149,9 @@ def test_reporting_period_indicator_recovers_a_known_event(site):
     assert sav.avoided_energy - true_saving == pytest.approx(185 * 50, rel=0.1)
     assert abs(adj.savings - true_saving) <= adj.abs_uncertainty
     # quadrature: the independent reporting-period estimate widens the band
-    t = _t_value(0.9, None)
+    t = _t_value(0.9, sav.df)  # 0.114: the band records its df
     se0 = sav.abs_uncertainty / t
-    expect = _t_value(0.9, nra.fit.df) * np.hypot(se0, 185 * nra.rate_se)
+    expect = _t_value(0.9, min(sav.df, nra.fit.df)) * np.hypot(se0, 185 * nra.rate_se)
     assert adj.abs_uncertainty == pytest.approx(expect, rel=1e-3)
     (entry,) = adj.ledger
     assert entry["material"] is True and entry["rows_affected"] == 185
@@ -221,7 +221,7 @@ def test_engineering_and_submeter_add_in_quadrature(site):
     adj = apply_adjustments(sav, [eng, sub], baseline_actual=float(s["yb"].sum()))
     assert adj.adjusted_baseline == pytest.approx(sav.baseline_projected + 4200.0, abs=0.01)
     assert adj.savings == pytest.approx(sav.avoided_energy + 4200.0, abs=0.01)
-    t = _t_value(0.9, None)
+    t = _t_value(0.9, sav.df)  # 0.114: the band records its df
     expect = t * np.sqrt((sav.abs_uncertainty / t) ** 2 + 400.0**2 + 30.0**2)
     assert adj.abs_uncertainty == pytest.approx(expect, rel=1e-4)
     assert adj.waterfall[0].label == "baseline period actual"
@@ -288,7 +288,7 @@ def test_proportional_static_factor_recovers_a_floor_area_change(site):
     assert abs(adj.savings - true_saving) <= adj.abs_uncertainty
     assert adj.adjusted_baseline == pytest.approx(1.1 * sav.baseline_projected, rel=1e-6)
     # correlated with the projection: the SE scales by the multiplier, plus the ratio's SE term
-    t = _t_value(0.9, None)
+    t = _t_value(0.9, sav.df)  # 0.114: the band records its df
     v = (1.1 * sav.abs_uncertainty / t) ** 2 + (sav.baseline_projected * 0.5 * 0.01) ** 2
     assert adj.abs_uncertainty == pytest.approx(t * np.sqrt(v), rel=1e-4)
     # a change mid-period only scales the rows after it

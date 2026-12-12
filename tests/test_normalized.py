@@ -100,7 +100,8 @@ _TEMPS = np.array([55, 58, 63, 70, 78, 88, 95, 93, 86, 75, 63, 56], dtype=float)
 
 
 def test_the_band_uses_t_on_the_smaller_fit_dof():
-    """A 12-point monthly fit (df = 9) needs t = 1.812 at 90%, not the large-sample 1.645."""
+    """A 12-point monthly fit (df = 9) needs t(9) = 1.833 at 90%, not the large-sample 1.645
+    (before 0.114 it read the t(10) row, 1.812: between rows the table rounded df up)."""
     from camber.mandv.stats import _rel_unc_projected
 
     mb, mr = _two_models()
@@ -109,9 +110,9 @@ def test_the_band_uses_t_on_the_smaller_fit_dof():
     small = normalized_savings(mb, mr, _TEMPS, n_baseline=1000, n_reporting=12, **kw)
     rb = _rel_unc_projected(0.05, n_fit=1000, p_fit=3) * big.nac_baseline
     rr = _rel_unc_projected(0.06, n_fit=12, p_fit=3) * big.nac_reporting
-    assert small.abs_uncertainty == pytest.approx(1.812 * np.hypot(rb, rr), abs=0.01)
+    assert small.abs_uncertainty == pytest.approx(1.8331 * np.hypot(rb, rr), abs=0.01)
     rr_big = _rel_unc_projected(0.06, n_fit=1000, p_fit=3) * big.nac_reporting
-    assert big.abs_uncertainty == pytest.approx(1.645 * np.hypot(rb, rr_big), abs=0.01)
+    assert big.abs_uncertainty == pytest.approx(1.6464 * np.hypot(rb, rr_big), abs=0.01)  # t(997)
 
 
 def test_rho_is_per_model():
@@ -123,7 +124,7 @@ def test_rho_is_per_model():
     both = normalized_savings(mb, mr, _TEMPS, rho=0.2, rho_reporting=0.6, **kw)
     rb = _rel_unc_projected(0.05, n_fit=200, p_fit=3, rho=0.2) * both.nac_baseline
     rr = _rel_unc_projected(0.06, n_fit=200, p_fit=3, rho=0.6) * both.nac_reporting
-    assert both.abs_uncertainty == pytest.approx(1.645 * np.hypot(rb, rr), abs=0.01)
+    assert both.abs_uncertainty == pytest.approx(1.6526 * np.hypot(rb, rr), abs=0.01)  # t(197)
     assert not any("substituted" in c for c in both.caveats)
     # only the baseline's rho known: it is substituted, and the substitution is disclosed
     sub = normalized_savings(mb, mr, _TEMPS, rho=0.2, **kw)

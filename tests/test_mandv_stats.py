@@ -243,3 +243,28 @@ def test_savings_result_records_whether_the_band_was_adjusted():
     assert adj.fsu_autocorrelation_adjusted is True
     assert adj.n_effective == pytest.approx(365 / 3, abs=0.1)
     assert adj.fractional_uncertainty > plain.fractional_uncertainty
+
+
+def test_t_between_table_rows_is_the_exact_quantile_never_a_smaller_one():
+    """0.114: a df between table rows took the next row up (t(10) for 7 df), a smaller t and so a
+    narrower band. Off the table it is the exact quantile; on it, the table value."""
+    assert _t_value(0.90, df=7) == pytest.approx(1.8946, abs=1e-4)  # was 1.812, t(10)
+    assert _t_value(0.90, df=2) == pytest.approx(2.9200, abs=1e-4)  # was 2.015, t(5)
+    assert _t_value(0.95, df=32) == pytest.approx(2.0369, abs=1e-4)  # was 2.000, t(60)
+    assert _t_value(0.90, df=5) == 2.015 and _t_value(0.90, df=10) == 1.812  # table rows
+    for conf in (0.80, 0.90, 0.95):
+        ts = [_t_value(conf, df) for df in range(1, 400)]
+        # never rises with more data (the table's rows are rounded to 3 decimals: t(120) 1.658)
+        assert all(a >= b - 5e-4 for a, b in zip(ts, ts[1:]))
+        assert ts[-1] >= _t_value(conf)  # and never below the normal quantile
+
+
+def test_the_band_records_the_df_of_its_t():
+    class _Flat:
+        def predict(self, T):
+            return np.full(len(np.asarray(T)), 100.0)
+
+    T = np.linspace(40, 90, 100)
+    res = avoided_energy_savings(_Flat(), T, np.full(100, 90.0), cv_rmse=0.05, n_baseline=365,
+                                 p_baseline=3)  # fmt: skip
+    assert res.df == 362 and res.as_dict()["df"] == 362
