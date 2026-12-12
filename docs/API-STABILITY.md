@@ -752,6 +752,14 @@ CHANGELOG entry, without a deprecation window) until they are declared stable.
   rule: off for `"towt"`, as before); the trailing field `TOWTHourlyResult.baseline_model`; and
   `TOWTRMV2Model.n_params` with the `as_dict` keys `n_params` and `fit_record`. With the default
   model every number is unchanged.
+- **Hourly savings bands** (0.114, #346), additive and provisional: the keyword-only `band=` of
+  `towt_savings_hourly` (`"g14"`, the default, or `"drift"`; `mandv.caltrack.HOURLY_BANDS`); the
+  trailing `TOWTHourlyResult` fields `band`, `baseline_cv_rmse_oos`, `baseline_rho_oos`,
+  `n_cv_folds`, `g14_uncertainty` and `drift_uncertainty`. **Changed:** with
+  `model="towt_rmv2"` the band and the CV(RMSE) part of `baseline_accepted` use the blocked
+  out-of-sample CV(RMSE) and rho, so its bands are wider and fewer baselines are accepted than in
+  0.113. With the default model and band every number is as in 0.113, except where the t fix
+  below moves it.
 - **The t of every band between table rows** (0.114): `_t_value` takes the exact Student-t
   quantile for a df between the rows of its 80/90/95% table, where it took the next row up (a
   smaller t). Bands whose df is not a table row widen: about 0.25% at df near 360, 1.4% at df

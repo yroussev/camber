@@ -18,6 +18,17 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
 ## [Unreleased]
 
 ### Changed
+- **RMV2.0's savings band and G14 gate use its out-of-sample error (#346).** Its local fits follow
+  the baseline closely, so its in-sample CV(RMSE) was about 0.7 of its error the next year (CAMBER's
+  TOWT: 0.9), and its band was the narrower one. `towt_savings_hourly(..., model="towt_rmv2")` now
+  cuts the baseline into six contiguous blocks, predicts each with a fit on the other five, and
+  gives the G14 band, and the CV(RMSE) part of the gate, the CV(RMSE) and lag-1 rho of those
+  predictions (new fields `baseline_cv_rmse_oos`, `baseline_rho_oos`, `n_cv_folds`). On 450
+  Building Data Genome 2 meters (fitted on 2016, predicting 2017) its out-of-sample CV(RMSE) was a
+  median 26.0 % against 27.9 % the next year, its 90 % band covered a zero saving 19 % of the time
+  (0.113: 14 %; CAMBER's TOWT 20 %), and 42 % of meters met the gate (0.113: 49 %).
+  **Behaviour change** for `model="towt_rmv2"`: wider bands and fewer accepted baselines.
+  `baseline_cv_rmse` is still the in-sample figure, and CAMBER's TOWT, the default, is unchanged.
 - **The t of a band between table rows is the exact quantile.** `_t_value` took the next row *up*
   of its 80/90/95 % table for a df between rows: a smaller t and a narrower band, against its own
   comment (a monthly model's 7 df read t(10), 1.812 at 90 %, for 1.895). It now takes the exact
@@ -27,6 +38,22 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   The shared M&V test vectors (`examples/mv_vectors/expected.json`) are regenerated: their
   `abs_uncertainty` and `fsu` widen with it, by 0.1 to 7 % (the most for 12-month fits, whose
   df is smallest: 6 df read t(10), 1.812, for 1.943), and nothing else moves.
+
+### Added
+- **`band="drift"` for hourly savings (#346, opt-in, provisional).** On real meters a year ahead,
+  every G14 band under-covers: on BDG2 the 90 % band covered a zero saving about 20 % of the time
+  for either hourly model, because the error is mostly a change of level that hourly noise does not
+  show. `towt_savings_hourly(..., band="drift")` adds to the G14 band, in quadrature, `t(k-1)` times
+  the spread of the baseline's held-out block totals times the projected baseline
+  (`drift_uncertainty`; `g14_uncertainty` is the G14 part). On BDG2 it covered a zero saving 87 %
+  (CAMBER's TOWT) and 83 % (RMV2.0) of the time at nominal 90 %, at about ten times the width (a
+  median 26 % and 21 % of the projected baseline). It suits screening a portfolio whose non-routine
+  events are not known; a baseline adjusted for its events can report the G14 band. The default
+  is unchanged. See docs/MANDV.md ("The drift band").
+- **The hourly placebo in the BDG2 savings benchmark.** `examples/bdg2/savings_benchmark.py`
+  scores both hourly models with both bands on 60 meters per type (`placebo_hourly.*`, gated), and
+  `examples/bdg2/hourly_baselines.py` reports the out-of-sample CV(RMSE) and both bands' coverage
+  and width on 450 meters.
 
 ## [0.113.0] — 2026-12-06
 

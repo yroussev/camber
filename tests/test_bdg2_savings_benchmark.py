@@ -213,3 +213,22 @@ def test_one_synthetic_building_end_to_end():
     full = B.static_record(fb, rep, "2017-01-01")
     assert full["recovery_error"] == pytest.approx(0.0, abs=1e-4)
     assert full["unadjusted_error"] > 0.1
+
+
+def test_hourly_placebo_records_score_both_models_and_both_bands():
+    """0.114 (#346): one hourly meter with no measure gives a record per model and band; the drift
+    band is never narrower than the G14 band it contains."""
+    idx = pd.date_range("2016-01-01", "2017-12-31 23:00", freq="1h")
+    rng = np.random.default_rng(3)
+    oat = pd.Series(55 + 20 * np.sin((idx.dayofyear - 110) / 365 * 2 * np.pi), index=idx)
+    occ = (idx.dayofweek < 5) & (idx.hour >= 8) & (idx.hour < 18)
+    level = 1 + 0.05 * np.sin(idx.dayofyear / 40.0)
+    e = pd.Series((20 + 30 * occ) * level + 0.6 * np.clip(oat - 65, 0, None), index=idx)
+    e = e + rng.normal(0, 1.0, len(idx))
+    recs = B.hourly_placebo_records(e, oat)
+    assert set(recs) == {f"{m}_{b}" for m in B.HOURLY_MODELS for b in ("g14", "drift")}
+    for m in B.HOURLY_MODELS:
+        g, d = recs[f"{m}_g14"], recs[f"{m}_drift"]
+        assert g["declined"] is False and d["declined"] is False
+        assert abs(d["eur"]) <= abs(g["eur"])  # the same error over a band at least as wide
+    assert B.placebo_metrics([recs["towt_drift"]], "x")["x.n"] == 1

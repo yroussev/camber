@@ -521,7 +521,7 @@ most 37 of 365 missing, the CalTRACK 2.0 §2.2.1.2 data-sufficiency rule. A mete
 constant value all year (a dead meter) is left out. The data are fetched, never redistributed, and
 every random draw is seeded.
 
-It runs four experiments:
+It runs five experiments:
 
 1. **Placebo.** Nothing is injected, and no building is known to have had a measure, so every
    saving is error. The benchmark uses the two metrics of Touzani, Granderson, Jump & Rebello,
@@ -560,6 +560,13 @@ It runs four experiments:
    of the load, from the start of the reporting year or from 1 July. The benchmark scores the
    proportional `StaticFactorAdjustment`'s recovery of the placebo saving, and how often the band
    covers the true zero saving with and without the adjustment.
+5. **Hourly placebo** (0.114, #346). `towt_savings_hourly` on the hourly meter, for CAMBER's TOWT
+   and the RMV2.0 TOWT, each with its G14 band and with `band="drift"`, scored like the daily
+   placebo (`placebo_hourly.<model>_<band>`) on a seeded subsample of 60 meters per type: each
+   run refits the baseline six more times for its held-out blocks. The G14 bands cover about a
+   fifth of the time; the drift band, which adds the spread of the baseline's held-out block
+   totals, covers most of the time at about ten times the width
+   ([MANDV](MANDV.md#the-drift-band-0114) has the 450-meter comparison).
 
 **Sampling.** Placebo and injected savings run on every eligible meter. Steps and static factors run
 on a deterministic subsample of 150 meters per type (`--sample`), drawn with a fixed seed from the

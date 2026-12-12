@@ -24,6 +24,7 @@ CalTRACK-comparable, which is why they were renamed rather than repointed.
 from __future__ import annotations
 
 import inspect
+import math
 import warnings
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
@@ -37,18 +38,48 @@ from .coverage import ExtrapolationPolicy
 from .intervalfit import _frame_caveats, daily_energy_vs_temp, hourly_energy_vs_temp
 from .models import N_PARAMS, best_model
 from .nonroutine import residual_outliers
-from .stats import SavingsResult, avoided_energy_savings, cv_rmse_max_for, fit_stats
+from .stats import (
+    SavingsResult,
+    _t_value,
+    avoided_energy_savings,
+    cv_rmse_max_for,
+    fit_stats,
+    lag1_autocorrelation,
+)
 from .sufficiency import InsufficientBaseline, baseline_need
 from .towt import TOWTAtIndex, _check_unseen, fit_towt, hour_of_week
 from .towt_rmv2 import fit_towt_rmv2
 
 #: The baselines :func:`towt_savings_hourly` fits (0.113): CAMBER's TOWT and the LBNL RMV2.0 one.
 HOURLY_MODELS = ("towt", "towt_rmv2")
+#: The savings bands :func:`towt_savings_hourly` offers (0.114, #346): G14 alone, or G14 and the
+#: spread of the baseline's held-out block totals.
+HOURLY_BANDS = ("g14", "drift")
+_CV_FOLDS = 6  # contiguous blocks of the baseline, each held out once (0.114, #346)
+_CV_MIN_FOLDS = 3  # fewer scored folds than this and there is no out-of-sample estimate
 _RMV2_FIT_CAVEAT = (
-    "RMV2.0 TOWT: its local fits follow the baseline period closely, so its baseline CV(RMSE), "
-    "the G14 gate and this band are optimistic; on real meters (BDG2, 2016 to 2017) its fit "
-    "statistics were about a fifth lower than CAMBER's TOWT for the same prediction error, and "
-    "its 90% band covered a zero saving less often. Read the band as a lower bound"
+    "RMV2.0 TOWT: its local fits follow the baseline period closely, so its in-sample CV(RMSE) "
+    "is optimistic (on BDG2, about 0.7 of its next-year error); the G14 gate and band use its "
+    "blocked out-of-sample CV(RMSE) and rho instead (baseline_cv_rmse_oos). With them, on BDG2 "
+    "(2016 to 2017) its 90% G14 band covered a zero saving 19% of the time against 20% for "
+    "CAMBER's TOWT: both far short of 90% (see band='drift')"
+)
+_RMV2_NO_CV_CAVEAT = (
+    "RMV2.0 TOWT: the out-of-sample error could not be estimated (fewer than "
+    f"{_CV_MIN_FOLDS} of {_CV_FOLDS} held-out blocks fitted), so the G14 gate and band use its "
+    "in-sample CV(RMSE), which is optimistic; read the band as a lower bound"
+)
+_DRIFT_CAVEAT = (
+    "band='drift': the band adds, in quadrature, t({df}) times the spread of the baseline's "
+    "{k} held-out block totals (actual minus predicted, over actual) times the projected "
+    "baseline: the level changes a building goes through that the G14 band, built on hourly "
+    "noise, leaves out. It assumes the reporting period drifts as much as the baseline's blocks "
+    "did. On BDG2 (2016 to 2017, nothing installed) it covered a zero saving 83% (RMV2.0) to 87% "
+    "(CAMBER's TOWT) of the time at 90%, against about 20% for the G14 band alone"
+)
+_DRIFT_NO_CV_CAVEAT = (
+    "band='drift': the baseline's held-out block totals could not be scored (fewer than "
+    f"{_CV_MIN_FOLDS} of {_CV_FOLDS} blocks fitted), so there is no drift band"
 )
 
 
@@ -216,6 +247,15 @@ class TOWTHourlyResult:
     n_non_routine_days_excluded: int = 0
     model: Any = field(default=None, repr=False, compare=False)
     baseline_model: str = "towt"  # 0.113: which TOWT was fitted (HOURLY_MODELS)
+    # 0.114 (#346): the baseline's blocked out-of-sample error (``_CV_FOLDS`` contiguous blocks,
+    # each predicted by a fit on the rest), which RMV2.0's band and gate use and band="drift"
+    # adds to; None when it was not computed or could not be
+    band: str = "g14"  # HOURLY_BANDS
+    baseline_cv_rmse_oos: float | None = None
+    baseline_rho_oos: float | None = None
+    n_cv_folds: int = 0  # held-out blocks scored
+    g14_uncertainty: float | None = None  # the G14 part of the band (energy, at the confidence)
+    drift_uncertainty: float | None = None  # band="drift": the held-out block totals' part
 
     def as_dict(self) -> dict:
         """Return the result (with the nested savings, without the model) as a plain dict."""
@@ -248,6 +288,7 @@ def towt_savings_hourly(
     clip_negative: bool | None = None,
     model: str = "towt",
     units: str = "degF",
+    band: str = "g14",
 ) -> TOWTHourlyResult:
     """Hourly NMEC / IPMVP Option-C avoided energy on a **TOWT** baseline.
 
@@ -316,9 +357,34 @@ def towt_savings_hourly(
     baseline").
     ``clip_negative`` defaults to each model's own rule: off for ``"towt"``, and for
     ``"towt_rmv2"`` RMV2.0's clipping of every local prediction at zero.
+
+    **RMV2.0's out-of-sample error** (0.114, #346). Its local fits follow the baseline closely,
+    so its in-sample CV(RMSE) understates its prediction error (on BDG2, 2016 to 2017, about 0.7
+    of its next-year error, against 0.9 for CAMBER's TOWT). Its band and the CV(RMSE) part of
+    the G14 gate therefore use a blocked cross-validation: the baseline is cut into six
+    contiguous blocks, each is predicted by a fit on the other five, and the CV(RMSE) and lag-1
+    rho of those predictions (``baseline_cv_rmse_oos``, ``baseline_rho_oos``) replace the
+    in-sample ones (a median 26.0% on BDG2, against 27.9% in the next year). R^2 and NMBE are
+    still judged in sample: out of sample NMBE is the drift below, never near G14's 0.5%.
+    ``baseline_cv_rmse`` stays the in-sample figure. CAMBER's TOWT keeps its in-sample
+    statistics.
+
+    **The band** (0.114, #346, opt-in). ``band="g14"`` (the default) is the G14 band above.
+    ``band="drift"`` adds to it, in quadrature, ``t(k-1)`` times the standard deviation of the
+    ``k`` held-out block totals' errors (actual minus predicted, over actual) times the
+    projected baseline (``drift_uncertainty``; ``g14_uncertainty`` is the G14 part). A year
+    ahead, a real building's error is mostly a change of level -- a schedule, a tenant, a
+    failing control -- that hourly residuals do not show, and the G14 band leaves it out: on
+    BDG2, with nothing installed, the 90% G14 band covered a zero saving about 20% of the time
+    for either model, and the drift band 83 to 87%, at about ten times the width. It assumes
+    the reporting period drifts as much as the baseline's blocks did, and it is for screening
+    real portfolios before their non-routine events are known; a baseline adjusted for its
+    non-routine events can use the G14 band.
     """
     if model not in HOURLY_MODELS:
         raise ValueError(f"model must be one of {HOURLY_MODELS}, got {model!r}")
+    if band not in HOURLY_BANDS:
+        raise ValueError(f"band must be one of {HOURLY_BANDS}, got {band!r}")
     if clip_negative is None:
         clip_negative = model == "towt_rmv2"
 
@@ -353,13 +419,18 @@ def towt_savings_hourly(
             _require_bin_coverage(base.index, min_obs_per_bin, allow_missing=allow_missing)
 
     fitted = fit(base["energy"], base["oat"])
+    cv_max = cv_rmse_max_for("hourly")
+    yhat = _predict_fit(fitted, base.index, base["oat"].to_numpy(), clip_negative)
     st = fit_stats(
-        base["energy"].to_numpy(),
-        _predict_fit(fitted, base.index, base["oat"].to_numpy(), clip_negative),
-        fitted.n_params,
-        cv_rmse_max=cv_rmse_max_for("hourly"),
-        time_index=base.index,
+        base["energy"].to_numpy(), yhat, fitted.n_params, cv_rmse_max=cv_max, time_index=base.index
     )
+    oos = _blocked_cv(base, fit, clip_negative) if model == "towt_rmv2" or band == "drift" else None
+    cv_band, rho_band, accepted = st.cv_rmse, st.rho_lag1, bool(st.accept)
+    if model == "towt_rmv2" and oos is not None:
+        cv_band, rho_band = oos.cv_rmse, oos.rho
+        # the CV(RMSE) part of the gate out of sample; R^2 and NMBE in sample, as for TOWT
+        rest = fit_stats(base["energy"].to_numpy(), yhat, fitted.n_params, cv_rmse_max=math.inf)
+        accepted = bool(rest.accept) and oos.cv_rmse <= cv_max
 
     rep = hourly_energy_vs_temp(reporting_energy, reporting_temp, **kw)
     notes += _frame_caveats(rep, "reporting")
@@ -375,19 +446,21 @@ def towt_savings_hourly(
         TOWTAtIndex(fitted, rep.index, unseen=unseen, clip_negative=clip_negative),
         rep["oat"].to_numpy(),
         rep["energy"].to_numpy(),
-        cv_rmse=st.cv_rmse,
+        cv_rmse=cv_band,
         n_baseline=st.n,
         p_baseline=fitted.n_params,
         confidence=confidence,
-        rho=st.rho_lag1,
+        rho=rho_band,
         extrapolation=extrapolation,
     )
+    g14_unc = savings.abs_uncertainty
+    drift = _add_drift(savings, oos, confidence) if band == "drift" else None
     if len(fitted.bins) < 168:
         savings.caveats.append(
             f"the baseline covers {len(fitted.bins)} of 168 hour-of-week bins (unseen='fallback')"
         )
     if model == "towt_rmv2":
-        savings.caveats.append(_RMV2_FIT_CAVEAT)
+        savings.caveats.append(_RMV2_FIT_CAVEAT if oos is not None else _RMV2_NO_CV_CAVEAT)
     savings.caveats.extend(notes)
 
     return TOWTHourlyResult(
@@ -400,13 +473,90 @@ def towt_savings_hourly(
         occ_split=bool(fitted.split) if model == "towt" else fitted.occ_bins is not None,
         n_temp_segments=int(len(fitted.breakpoints) - 1),
         savings=savings,
-        baseline_accepted=bool(st.accept),
-        cv_rmse_max=cv_rmse_max_for("hourly"),
+        baseline_accepted=accepted,
+        cv_rmse_max=cv_max,
         baseline_rho=st.rho_lag1,
         n_non_routine_days_excluded=excluded,
         model=fitted,
         baseline_model=model,
+        band=band,
+        baseline_cv_rmse_oos=None if oos is None else round(oos.cv_rmse, 4),
+        baseline_rho_oos=None if oos is None or oos.rho is None else round(oos.rho, 4),
+        n_cv_folds=0 if oos is None else len(oos.block_nmbe),
+        g14_uncertainty=g14_unc,
+        drift_uncertainty=drift,
     )
+
+
+@dataclass(frozen=True)
+class _BlockedCV:
+    """The baseline's blocked out-of-sample error (0.114, #346)."""
+
+    cv_rmse: float  # RMSE of the held-out predictions over their mean actual
+    rho: float | None  # lag-1 autocorrelation of the held-out residuals
+    block_nmbe: tuple  # per scored block: (actual - predicted) summed, over actual summed
+
+
+def _blocked_cv(base: pd.DataFrame, fit, clip_negative: bool, k: int = _CV_FOLDS):
+    """Cut ``base`` into ``k`` contiguous blocks of rows and predict each with ``fit`` on the
+    rest; ``None`` when fewer than ``_CV_MIN_FOLDS`` blocks could be fitted and scored.
+
+    Contiguous, not shuffled: hourly residuals are strongly autocorrelated, so a held-out hour
+    between two training hours is nearly in sample. A block's hours of the week that its training
+    rows never saw are predicted by the fallback rule (``unseen="fallback"``)."""
+    n = len(base)
+    y = base["energy"].to_numpy(dtype="float64")
+    t = base["oat"].to_numpy(dtype="float64")
+    pred = np.full(n, np.nan)
+    nmbe = []
+    edges = np.linspace(0, n, k + 1).astype(int)
+    for a, b in zip(edges[:-1], edges[1:]):
+        keep = np.ones(n, dtype=bool)
+        keep[a:b] = False
+        try:
+            m = fit(base["energy"][keep], base["oat"][keep])
+            p = np.asarray(
+                m.predict(base.index[a:b], t[a:b], unseen="fallback", clip_negative=clip_negative),
+                dtype="float64",
+            )
+        except (ValueError, np.linalg.LinAlgError):
+            continue  # a block whose remainder cannot be fitted is not scored
+        ok = np.isfinite(p) & np.isfinite(y[a:b])
+        total = float(y[a:b][ok].sum())
+        if not ok.any() or total == 0:
+            continue
+        pred[a:b] = p
+        nmbe.append(float((y[a:b][ok] - p[ok]).sum() / total))
+    ok = np.isfinite(pred) & np.isfinite(y)
+    if len(nmbe) < _CV_MIN_FOLDS or not ok.any() or y[ok].mean() == 0:
+        return None
+    r = y[ok] - pred[ok]
+    rho = lag1_autocorrelation(r, index=base.index[ok])
+    return _BlockedCV(float(np.sqrt(np.mean(r * r)) / y[ok].mean()), rho, tuple(nmbe))
+
+
+def _add_drift(savings: SavingsResult, oos, confidence: float) -> float | None:
+    """Widen ``savings``'s band by the held-out block totals' spread (``band="drift"``, 0.114,
+    #346); return that part (energy), or ``None`` when there is none to add."""
+    if savings.declined or savings.avoided_energy is None or savings.baseline_projected is None:
+        return None  # declined: no saving, so no band
+    if oos is None:
+        savings.abs_uncertainty = float("nan")
+        savings.fractional_uncertainty = float("nan")
+        savings.caveats.append(_DRIFT_NO_CV_CAVEAT)
+        return None
+    k = len(oos.block_nmbe)
+    t = _t_value(savings.confidence, k - 1)
+    drift = t * float(np.std(oos.block_nmbe, ddof=1)) * abs(float(savings.baseline_projected))
+    g14 = savings.abs_uncertainty
+    total = math.hypot(g14, drift) if g14 is not None and math.isfinite(g14) else float("nan")
+    avoided = float(savings.avoided_energy)
+    savings.abs_uncertainty = round(total, 2) if math.isfinite(total) else float("nan")
+    savings.fractional_uncertainty = (
+        round(total / abs(avoided), 4) if avoided and math.isfinite(total) else float("nan")
+    )
+    savings.caveats.append(_DRIFT_CAVEAT.format(df=k - 1, k=k))
+    return round(drift, 2)
 
 
 def _predict_fit(model, index, temp, clip_negative: bool) -> np.ndarray:

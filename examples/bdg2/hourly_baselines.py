@@ -1,4 +1,4 @@
-"""BDG2 hourly baselines -- CAMBER's TOWT against the LBNL RMV2.0 TOWT on real meters (0.113).
+"""BDG2 hourly baselines -- CAMBER's TOWT and the LBNL RMV2.0 TOWT on real meters (0.113, 0.114).
 
 Fits each hourly baseline of :func:`camber.mandv.caltrack.towt_savings_hourly` (``model="towt"``
 and ``model="towt_rmv2"``) on a meter's 2016 hours and projects it onto 2017, on a seeded sample
@@ -6,8 +6,10 @@ of the Building Data Genome 2 cleaned electricity and chilled-water meters (CC-B
 was done to these buildings, so every 2017 difference is model error. Per meter and model:
 
 * the 2017 prediction error, hourly CV(RMSE) and NMBE (actual minus predicted, over actual);
-* the 2016 in-sample CV(RMSE) and whether it meets the G14 hourly gate;
-* whether the 90% savings band covers zero (the placebo coverage of ``savings_benchmark.py``).
+* the 2016 in-sample CV(RMSE), its blocked out-of-sample CV(RMSE) (0.114, #346), and whether it
+  meets the G14 hourly gate;
+* whether each 90% savings band -- G14 and ``band="drift"`` (0.114) -- covers zero (the placebo
+  coverage of ``savings_benchmark.py``), and its width as a share of the projected baseline.
 
 A meter qualifies with at least 7,900 hourly readings in each year (about 90%), a reading that
 varies, and a site temperature. Hours whose hour of the week the baseline never saw are predicted
@@ -49,7 +51,9 @@ def score_meter(job) -> dict:
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                r = towt_savings_hourly(base_e, base_t, rep_e, rep_t, model=m, unseen="fallback")
+                r = towt_savings_hourly(
+                    base_e, base_t, rep_e, rep_t, model=m, unseen="fallback", band="drift"
+                )
             p = r.model.predict(idx, rep_t.loc[idx].to_numpy(), unseen="fallback")
         except (ValueError, np.linalg.LinAlgError) as ex:
             out[m] = {"error": f"{type(ex).__name__}: {ex}"[:120]}
@@ -58,19 +62,32 @@ def score_meter(job) -> dict:
         ok = np.isfinite(p) & np.isfinite(y)
         y, p = y[ok], p[ok]
         s = r.savings
-        covered = (
-            None
-            if s.avoided_energy is None or not np.isfinite(s.abs_uncertainty)
-            else bool(abs(s.avoided_energy) <= s.abs_uncertainty)
-        )
         out[m] = {
             "cv_2017": float(np.sqrt(np.mean((y - p) ** 2)) / y.mean()),
             "nmbe_2017": float((y - p).sum() / (len(y) * y.mean())),
             "cv_2016": float(r.baseline_cv_rmse),
+            "cv_2016_oos": r.baseline_cv_rmse_oos,
             "accepted": bool(r.baseline_accepted),
-            "band_covers_zero": covered,
+            "band_covers_zero": _covers(s, r.g14_uncertainty),
+            "drift_covers_zero": _covers(s, s.abs_uncertainty),
+            "band_width": _width(s, r.g14_uncertainty),
+            "drift_width": _width(s, s.abs_uncertainty),
         }
     return out
+
+
+def _covers(s, band) -> bool | None:
+    """Whether a band of ``band`` energy about the saving ``s`` covers zero; None without one."""
+    if s.avoided_energy is None or band is None or not np.isfinite(band):
+        return None
+    return bool(abs(s.avoided_energy) <= band)
+
+
+def _width(s, band) -> float | None:
+    """A band as a share of the projected baseline; None without one."""
+    if band is None or not np.isfinite(band) or not s.baseline_projected:
+        return None
+    return float(band / abs(s.baseline_projected))
 
 
 def jobs_for(meter: str, n: int, meta, weather) -> list:
@@ -103,13 +120,28 @@ def summary(rows: list) -> dict:
     out: dict = {"n_meters": len(rows), "n_scored": len(both)}
     for m in MODELS:
         v = [r[m] for r in both]
-        cov = [x["band_covers_zero"] for x in v if x["band_covers_zero"] is not None]
+
+        def share(key, v=v):
+            x = [d[key] for d in v if d.get(key) is not None]
+            return float(np.mean(x)) if x else None
+
+        def median(key, v=v):
+            x = [d[key] for d in v if d.get(key) is not None]
+            return float(np.median(x)) if x else None
+
         out[m] = {
-            "cv_2017_median": float(np.median([x["cv_2017"] for x in v])),
+            "cv_2017_median": median("cv_2017"),
             "abs_nmbe_2017_median": float(np.median([abs(x["nmbe_2017"]) for x in v])),
-            "cv_2016_median": float(np.median([x["cv_2016"] for x in v])),
+            "cv_2016_median": median("cv_2016"),
+            "cv_2016_oos_median": median("cv_2016_oos"),
+            "cv_2016_over_2017_median": float(
+                np.median([x["cv_2016"] / x["cv_2017"] for x in v if x["cv_2017"] > 0])
+            ),
             "g14_accepted": float(np.mean([x["accepted"] for x in v])),
-            "band_covers_zero": float(np.mean(cov)) if cov else None,
+            "band_covers_zero": share("band_covers_zero"),
+            "drift_covers_zero": share("drift_covers_zero"),
+            "band_width_median": median("band_width"),
+            "drift_width_median": median("drift_width"),
             "n_errors": sum("error" in r[m] for r in rows),
         }
     d_cv = [r["towt_rmv2"]["cv_2017"] - r["towt"]["cv_2017"] for r in both]
@@ -117,6 +149,10 @@ def summary(rows: list) -> dict:
     out["rmv2_better_cv"] = float(np.mean(np.array(d_cv) < 0))
     out["rmv2_better_abs_nmbe"] = float(np.mean(np.array(d_nm) < 0))
     return out
+
+
+def _pct(x, fmt: str = ".1%") -> str:
+    return "n/a" if x is None else format(x, fmt)
 
 
 def main(argv=None) -> int:
@@ -146,12 +182,18 @@ def main(argv=None) -> int:
         print(f"{k}: {s['n_scored']} of {s['n_meters']} meters")
         for m in MODELS:
             x = s[m]
-            cov = "n/a" if x["band_covers_zero"] is None else f"{x['band_covers_zero']:.1%}"
+            oos = x["cv_2016_oos_median"]
             print(
                 f"  {m:<10} 2017 CV {x['cv_2017_median']:.1%}"
                 f"  |NMBE| {x['abs_nmbe_2017_median']:.1%}"
-                f"  2016 CV {x['cv_2016_median']:.1%}  G14 accepted {x['g14_accepted']:.0%}"
-                f"  band covers 0 {cov}"
+                f"  2016 CV {x['cv_2016_median']:.1%} (out of sample {_pct(oos)})"
+                f"  G14 accepted {x['g14_accepted']:.0%}"
+            )
+            print(
+                f"  {'':<10} covers 0: G14 band {_pct(x['band_covers_zero'])}"
+                f" (median {_pct(x['band_width_median'], '.2%')} of baseline),"
+                f" drift band {_pct(x['drift_covers_zero'])}"
+                f" ({_pct(x['drift_width_median'], '.2%')})"
             )
         print(
             f"  RMV2.0 better on CV for {s['rmv2_better_cv']:.0%} of meters, "
