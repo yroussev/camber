@@ -1354,27 +1354,60 @@ was done to these buildings, so every 2017 difference is model error:
 | 2017 \|NMBE\| | 7.1 % | 7.0 % |
 | Meters where RMV2.0 predicted better (CV / \|NMBE\|) | | 57 % / 60 % |
 | 2016 in-sample CV(RMSE) | 24.7 % | 19.9 % |
-| Meeting the G14 hourly gate | 26 % | 49 % |
-| 90 % band covering a zero saving (placebo) | 20 % | 14 % |
+| 2016 out-of-sample CV(RMSE), six held-out blocks (0.114) | 27.7 % | 26.0 % |
+| Meeting the G14 hourly gate (0.113 / 0.114) | 26 % / 26 % | 49 % / 42 % |
+| 90 % G14 band covering a zero saving (placebo, 0.113 / 0.114) | 20 % / 20 % | 14 % / 19 % |
+| 90 % `band="drift"` covering a zero saving (0.114) | 87 % | 83 % |
+| Median band width, share of the projected baseline (G14 / drift) | 2.3 % / 25.7 % | 2.5 % / 21.4 % |
 
 On electricity alone the median 2017 CV(RMSE) is 23.5 % against 23.8 %, with RMV2.0 better on
 54 % of meters; on chilled water, 48.9 % against 48.7 %, better on 63 %.
 
-**Its fit statistics flatter it.** Its local fits follow the baseline period closely, so its
-in-sample CV(RMSE) is about a fifth lower than CAMBER's TOWT for the same prediction error. Two
-things follow, and every `towt_savings_hourly` result on it says so in a caveat:
+**Its in-sample fit statistics flatter it.** Its local fits follow the baseline period closely,
+so its in-sample CV(RMSE) is about 0.7 of its error the next year, where CAMBER's TOWT's is about
+0.9. In 0.113 that made the G14 gate easier to meet (twice as many meters, with no gain in
+accuracy) and the band narrower than CAMBER's TOWT's.
 
-- **The G14 gate is easier to meet.** Twice as many meters met it, with no gain in accuracy. Do
-  not read a met gate as a better baseline.
-- **The savings band is narrower, and covers less often.** It uses the same G14 expression,
-  counting one local fit's parameters, since the ensemble has no single parameter count. Every
-  CAMBER band under-covers on BDG2, where buildings change from one year to the next (see
-  docs/VALIDATION.md, the BDG2 placebo), but this one more than CAMBER's TOWT. Read it as a lower
-  bound. Calibrating it is open work.
+**Since 0.114 its band and gate use its out-of-sample error** (#346). `towt_savings_hourly` cuts
+the baseline into six contiguous blocks, predicts each with a fit on the other five, and gives
+RMV2.0's G14 band the CV(RMSE) and lag-1 rho of those predictions (`baseline_cv_rmse_oos`,
+`baseline_rho_oos`); the gate judges that CV(RMSE), and R^2 and NMBE in sample as before.
+Contiguous blocks, not shuffled hours: hourly residuals are so autocorrelated that a held-out hour
+between two training hours is nearly in sample. Its band now covers about as often as CAMBER's
+TOWT's (19 % against 20 %), and the gate passes 42 % of meters rather than 49 %. The in-sample
+`baseline_cv_rmse` is still reported. Every result on it says which error its band used.
+
+### The drift band (0.114)
+
+**Every G14 band under-covers a year ahead on real meters.** In the placebo above, the 90 % G14
+band covers a zero saving about 20 % of the time for either model. The band is built on hourly
+noise; the error a year ahead is mostly a change of level -- a schedule, a tenant, a failing
+control, a non-routine event nobody recorded -- which the noise does not show. The same holds for
+the daily methods (docs/VALIDATION.md, the BDG2 placebo).
+
+**`band="drift"`** (opt-in, both models) adds to the G14 band, in quadrature, the spread of the
+baseline's own held-out block totals: `t(k-1)` times the standard deviation of the `k` blocks'
+`(actual - predicted) / actual`, times the projected baseline (`drift_uncertainty`;
+`g14_uncertainty` is the G14 part). On BDG2 it covers a zero saving 87 % (CAMBER's TOWT) and 83 %
+(RMV2.0) of the time at nominal 90 % -- 82 % / 77 % on electricity, 96 % / 95 % on chilled water --
+at about ten times the width: a median 26 % and 21 % of the projected baseline. It assumes the
+reporting period drifts as much as the baseline's blocks did.
+
+**Which to report.** A baseline whose non-routine events have been found and adjusted for
+(IPMVP's non-routine adjustments, `camber.mandv.adjustments`) can report the G14 band, which is
+what G14 prescribes. Screening a portfolio whose events are not known, or deciding whether a
+saving is real at all, use `band="drift"`: a saving smaller than it is not distinguishable from
+how much the building would have changed anyway. The default stays `"g14"`.
+
+**RMV2.0 is not the default yet.** It is the more accurate baseline, but with either band it
+covers a zero saving slightly less often than CAMBER's TOWT (19 % against 20 %; 83 % against
+87 %). The hourly placebo is gated in the BDG2 savings benchmark
+(`examples/bdg2/savings_benchmark.py`, `placebo_hourly.*`), so a change that narrows either band
+shows there.
 
 **When to use CAMBER's TOWT instead.** Use `fit_towt` (the default of `towt_savings_hourly`) when
-the uncertainty band is the deliverable and must not be the narrower one, or when a baseline
-must be judged by the G14 gate. Its `unseen="fallback"`, knot and weighting options (above) do
+the uncertainty band is the deliverable and must cover as often as it can, or when a baseline
+must be judged by the G14 gate on its own in-sample statistics. Its `unseen="fallback"`, knot and weighting options (above) do
 not apply to the RMV2.0 variant.
 
 ## Change-point + driver models

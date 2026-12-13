@@ -288,9 +288,10 @@ def test_the_claim_appears_whole(tmp_path, monkeypatch):
         assert linked == [str(claim)]  # the only way the claim appeared
         assert os.listdir(tmp_path) == [_lock.CLAIM_FILE]  # its temporary name is gone
         assert json.loads(claim.read_text())["token"] == c.info["token"]
-        c.n += 1  # a heartbeat writes the same length over the record, through the same file
-        c._write()
-        assert json.loads(claim.read_text())["beat"] == "000000000001"
+        with c.wlock:  # the heartbeat thread beats every 0.05 s here: hold it off while we look
+            c.n += 1  # a heartbeat writes the same length over the record, through the same file
+            c._write()
+            assert json.loads(claim.read_text())["beat"] == f"{c.n:012d}"
         assert _lock._try_claim(str(tmp_path)) is None  # the link is the exclusive create
         assert os.listdir(tmp_path) == [_lock.CLAIM_FILE]
     finally:

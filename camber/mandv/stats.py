@@ -245,6 +245,9 @@ class SavingsResult:
     caveats: list = field(default_factory=list)
     fsu_extrapolation_factor: float | None = None
     kernel: str = "g14"  # the uncertainty kernel that produced the band ("g14" | "exact")
+    # 0.114: the degrees of freedom of the band's t, so a caller that recovers the variance from
+    # the band (camber.mandv.adjustments) divides by the same t; None when t was the normal one
+    df: int | None = None
 
     def as_dict(self):
         """Return as a plain dict."""
@@ -265,10 +268,14 @@ _T_BY_DF: dict = {
 def _t_value(confidence: float, df: int | None = None) -> float:
     """Two-sided t critical value at ``confidence``, for ``df`` degrees of freedom.
 
-    The table above is a fast path for 80/90/95% (and keeps those values exactly as they were).
-    Any other ``confidence`` in (0, 1) -- 68% for the G14 reporting criterion, 99% -- is the exact
-    Student-t quantile, solved from the incomplete-beta tail :func:`_t_sf` (the normal quantile
-    when ``df`` is unknown). Outside (0, 1) raises ``ValueError`` rather than substituting a level.
+    The table above is a fast path for 80/90/95% at the ``df`` it lists (and keeps those values
+    exactly as they were). Any other ``df``, and any other ``confidence`` in (0, 1) -- 68% for the
+    G14 reporting criterion, 99% -- is the exact Student-t quantile, solved from the incomplete-beta
+    tail :func:`_t_sf` (the normal quantile when ``df`` is unknown). Outside (0, 1) raises
+    ``ValueError`` rather than substituting a level.
+
+    Until 0.114 a ``df`` between table rows took the next row *up*, a smaller ``t`` and so a
+    narrower band (a monthly model's 7 df read t(10), 1.812 at 90% for 1.895).
     """
     if not (isinstance(confidence, (int, float)) and 0.0 < float(confidence) < 1.0):
         raise ValueError(f"confidence must be in (0, 1), got {confidence!r}")
@@ -277,10 +284,9 @@ def _t_value(confidence: float, df: int | None = None) -> float:
         return _t_quantile_two_sided(float(confidence), df)
     if df is None or df <= 0:
         return row[None]
-    for cut in (5, 10, 20, 30, 60, 120):  # conservative: round df *down* to a table row
-        if df <= cut:
-            return row[cut]
-    return row[None]
+    if df in row:
+        return row[df]
+    return _t_quantile_two_sided(float(confidence), df)
 
 
 def _t_quantile_two_sided(confidence: float, df: int | float | None) -> float:
@@ -558,8 +564,9 @@ def avoided_energy_savings(
 
     rho_used = 0.0 if rho is None or not np.isfinite(rho) else float(rho)
     rho_known = rho is not None
+    df_band = None if p_baseline is None else int(n_baseline) - int(p_baseline)
     if kernel == "exact":
-        abs_exact, rho_x, _ = _exact_band(
+        abs_exact, rho_x, df_band = _exact_band(
             baseline_model, T_report, mask, rho, confidence, days=d_all
         )
         frac_unc = abs_exact / abs(avoided) if avoided else float("nan")
@@ -635,6 +642,7 @@ def avoided_energy_savings(
         caveats=caveats,
         fsu_extrapolation_factor=None if k is None else round(k, 4),
         kernel=kernel,
+        df=None if df_band is None or df_band <= 0 else int(df_band),
     )
     if declined:
         _decline(res, cov.reason)

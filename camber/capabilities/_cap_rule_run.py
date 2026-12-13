@@ -861,14 +861,14 @@ def finding_detail(ctx, arguments: dict) -> CapabilityResult:
     masks = getattr(ev, "masks", None) if ev is not None else None
     if isinstance(masks, dict):
         own = getattr(ev, "masks_judged", None) or {}
-        for name in sorted(masks, key=str):
-            if masks[name] is not None:
-                judged = own.get(name, getattr(ev, "judged", None))
+        for cond in sorted(masks, key=str):
+            if masks[cond] is not None:
+                judged = own.get(cond, getattr(ev, "judged", None))
                 basis = getattr(ev, "judged_basis", None) or None
                 if isinstance(judged, tuple):  # (mask, basis) for a condition's own denominator
                     judged, basis = judged
                 conditions.append(
-                    {"name": str(name), **mask_summary(masks[name], judged=judged, basis=basis)}
+                    {"name": str(cond), **mask_summary(masks[cond], judged=judged, basis=basis)}
                 )
     params = _parameters(rule, dict(entry.get("params") or {}), rule_obj)
 

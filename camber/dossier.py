@@ -189,7 +189,7 @@ _REFERENCE: dict = {
             "(CC-BY-SA)"
         ),
         "rates": {
-            "placebo_uicf_g14_electricity": RateCI(0.3333, 0.3051, 0.3628, 1023),
+            "placebo_uicf_g14_electricity": RateCI(0.3343, 0.3061, 0.3638, 1023),
             "placebo_uicf_g14_chilledwater": RateCI(0.518, 0.4645, 0.571, 334),
             "placebo_uicf_exact_electricity": RateCI(0.3646, 0.3357, 0.3946, 1023),
             "placebo_uicf_exact_chilledwater": RateCI(0.5449, 0.4913, 0.5975, 334),

@@ -6,7 +6,7 @@ CAMBER's **savings** and their **uncertainty bands** hold up on real whole-build
 cleaned meters, whole days only (at least 23 of 24 hourly readings) -- the same data rules as
 ``benchmark.py`` (issue #21 phase 21e, #49).
 
-Four experiments, all seeded and deterministic:
+Five experiments, all seeded and deterministic:
 
 1. **Placebo** (nothing injected; no building is known to have had a measure). Every saving is
    model error, so the share of buildings whose band covers zero is the band's real coverage. The
@@ -35,6 +35,11 @@ Four experiments, all seeded and deterministic:
    1 July. The proportional ``StaticFactorAdjustment`` should restore the placebo saving; scored
    are its recovery error, and the band's coverage of the true zero saving with and without the
    adjustment.
+5. **Hourly placebo** (0.114, #346): ``towt_savings_hourly`` on the hourly meter, for CAMBER's TOWT
+   and the RMV2.0 TOWT, each with its G14 band and with ``band="drift"`` (both from one run with
+   ``band="drift"``: ``g14_uncertainty`` is the G14 part). Scored as the daily placebo
+   (``placebo_hourly.<model>_<band>``), on a seeded subsample of ``HOURLY_SAMPLE`` meters per type,
+   since each run refits the baseline six times for its held-out blocks.
 
 **Sampling.** Placebo and injected savings run on every eligible meter: at least 328 whole days in
 *each* year (at most 37 of 365 missing, the CalTRACK 2.0 §2.2.1.2 data-sufficiency rule), and a
@@ -84,6 +89,8 @@ STEP_MARGIN_DAYS = 45  # planted steps stay this far from the ends of the year
 STATIC_RATIO = 1.25  # floor area 1.25x ...
 STATIC_SHARE = 0.60  # ... affecting 60% of the load: multiplier 1 + 0.25 * 0.6 = 1.15
 DEFAULT_SAMPLE = 150
+HOURLY_SAMPLE = 60  # meters per type for the hourly placebo (each refits its baseline 7 times)
+HOURLY_MODELS = ("towt", "towt_rmv2")
 IDENTITY_TOL = 1e-4  # relative deviation allowed in the forecast identity (result rounding)
 METERS = [
     ("cleaned/electricity_cleaned.csv", "electricity"),
@@ -579,13 +586,15 @@ def score_building(job) -> dict | None:
     draws come from its own seed, so the result does not depend on the process it ran in.
     Returns ``None`` when no baseline model could be fitted.
     """
-    b, base, rep, oat, in_sub = job
+    b, base, rep, oat, in_sub, hourly = job
     try:
         fb = _Fit(base)
         pl, inj, dev = savings_records(fb, rep, normal_year(oat))
     except (ValueError, TypeError, np.linalg.LinAlgError):
         return None
-    out = {"placebo": pl, "injected": inj, "dev": dev, "steps": {}, "static": {}}
+    out = {"placebo": pl, "injected": inj, "dev": dev, "steps": {}, "static": {}, "hourly": {}}
+    if hourly is not None:
+        out["hourly"] = hourly_placebo_records(hourly, oat)
     if in_sub:
         rng = np.random.default_rng(building_seed(b))
         for key, sizes in (
@@ -601,6 +610,37 @@ def score_building(job) -> dict | None:
             r = static_record(fb, rep, start)
             if r is not None:
                 out["static"][key] = r
+    return out
+
+
+def hourly_placebo_records(energy: pd.Series, oat_f: pd.Series) -> dict:
+    """``{"<model>_<band>": {"eur", "declined"}}`` of ``towt_savings_hourly`` on one hourly meter,
+    2016 baseline and 2017 reporting, for each hourly model and band (0.114, #346). A model that
+    cannot be fitted on the meter gives no records."""
+    import warnings
+
+    from camber.mandv.caltrack import towt_savings_hourly
+
+    t = oat_f[~oat_f.index.duplicated()]
+    base_e = energy.loc[BASELINE_YEAR[0] : BASELINE_YEAR[1]]
+    rep_e = energy.loc[REPORTING_YEAR[0] : REPORTING_YEAR[1]]
+    base_t = t.loc[BASELINE_YEAR[0] : BASELINE_YEAR[1]]
+    rep_t = t.loc[REPORTING_YEAR[0] : REPORTING_YEAR[1]]
+    out = {}
+    for model in HOURLY_MODELS:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                r = towt_savings_hourly(
+                    base_e, base_t, rep_e, rep_t, model=model, unseen="fallback", band="drift"
+                )
+        except (ValueError, TypeError, np.linalg.LinAlgError):
+            continue
+        s = r.savings
+        for band, width in (("g14", r.g14_uncertainty), ("drift", s.abs_uncertainty)):
+            # placebo: the actual saving is zero, the predicted one is the avoided energy
+            e = None if s.avoided_energy is None else eur(0.0, s.avoided_energy, width)
+            out[f"{model}_{band}"] = {"eur": e, "declined": bool(s.declined)}
     return out
 
 
@@ -621,11 +661,21 @@ def score_meter(
         if len(base) >= MIN_DAYS and len(rep) >= MIN_DAYS and _live(base) and _live(rep):
             eligible[b] = (base, rep, oat)
     sub = set(sample_ids(list(eligible), sample))
-    work = [(b, *eligible[b], b in sub) for b in sorted(eligible)]
+    hsub = set(sample_ids(list(eligible), HOURLY_SAMPLE, seed=SEED + 1))
+    work = [
+        (
+            b,
+            *eligible[b],
+            b in sub,
+            df[b].loc[BASELINE_YEAR[0] : REPORTING_YEAR[1]] if b in hsub else None,
+        )
+        for b in sorted(eligible)
+    ]
     placebo: dict = {}
     injected: dict = {}
     steps: dict = {"single_10": [], "single_20": [], "double_20": []}
     static: dict = {"full": [], "mid": []}
+    hourly: dict = {}
     identity_dev = 0.0
     n_fit_fail = 0
     if jobs > 1:
@@ -652,6 +702,8 @@ def score_meter(
                 steps[key].append(r)
             for key, r in res["static"].items():
                 static[key].append(r)
+            for key, r in res["hourly"].items():
+                hourly.setdefault(key, []).append(r)
     finally:
         if pool is not None:
             pool.shutdown()
@@ -668,6 +720,8 @@ def score_meter(
         m.update(step_metrics(recs, f"{label}.steps.{key}"))
     for key, recs in static.items():
         m.update(static_metrics(recs, f"{label}.static.{key}"))
+    for key, recs in sorted(hourly.items()):
+        m.update(placebo_metrics(recs, f"{label}.placebo_hourly.{key}"))
     m["_identity_dev"] = identity_dev
     return m
 
@@ -747,6 +801,18 @@ def _print_summary(m: dict) -> None:
                     f"{m[f'{k}.adjusted_uicf']:.0%} adjusted vs "
                     f"{m[f'{k}.unadjusted_uicf']:.0%} unadjusted (n={m[f'{k}.n']})"
                 )
+        hk = [f"{a}_{b}" for a in HOURLY_MODELS for b in ("g14", "drift")]
+        if any(f"{label}.placebo_hourly.{k}.n" in m for k in hk):
+            print(f"  hourly placebo (towt_savings_hourly, {HOURLY_SAMPLE} meters): UICF at 90%")
+            for mk in hk:
+                k = f"{label}.placebo_hourly.{mk}"
+                if f"{k}.uicf" in m:
+                    print(
+                        f"    {mk:28s} UICF {m[f'{k}.uicf']:.0%}  |EUR| "
+                        f"{m.get(f'{k}.eur_abs_p50', float('nan')):.2f} / "
+                        f"{m.get(f'{k}.eur_abs_p90', float('nan')):.2f}  "
+                        f"declined {m[f'{k}.declined_rate']:.1%}  (n={m[f'{k}.n']})"
+                    )
     print(f"\nforecast identity error: {m['forecast_identity_error']}")
 
 

@@ -5,13 +5,17 @@ name: text-hygiene
 # list: absolute local filesystem paths and the local account name. A hit labels
 # the item `leaked-path` and fails the check, so the author edits or reposts it.
 # Matched text is never printed; the reason and the line numbers are enough.
+#
+# Pull requests use `pull_request`, not `pull_request_target`, which GitHub blocks
+# by default in public repositories since 2026-12-02. On a fork's pull request the
+# token is read-only, so the label is skipped there, but a hit still fails the check.
 
 on:
   issues:
     types: [opened, edited]
   issue_comment:
     types: [created, edited]
-  pull_request_target:
+  pull_request:
     types: [opened, edited]
 
 permissions:

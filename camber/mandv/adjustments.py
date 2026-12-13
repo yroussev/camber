@@ -1390,7 +1390,7 @@ def _single_side(result, rows, later_index, caveats) -> _Side:
             float(result.reporting_actual),
             "forecast",
             "forecast",
-            None,
+            getattr(result, "df", None),  # 0.114: the band's df; None before it was recorded
         )
     else:
         method = getattr(result, "method", None)

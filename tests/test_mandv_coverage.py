@@ -427,6 +427,8 @@ def test_towt_without_support_is_not_evaluated():
 
 
 # ------------------------------------------------------------------------------ golden numbers
+# 0.114: the bands moved once, on purpose, when the t lookup stopped rounding df up to a table row
+# (a df of 360 read the normal 1.645 for t(360) = 1.649; 32 read t(60) for t(32)); refrozen then.
 GOLDEN = {
     "caltrack_daily": {
         "abs_uncertainty": 68.56,
@@ -441,7 +443,7 @@ GOLDEN = {
         "savings_pct": 0.2005,
     },
     "caltrack_hourly": {
-        "abs_uncertainty": 153.17,
+        "abs_uncertainty": 153.2,
         "avoided_energy": 11381.05,
         "baseline_projected": 73198.27,
         "confidence": 0.9,
@@ -453,11 +455,11 @@ GOLDEN = {
         "savings_pct": 0.1555,
     },
     "cp_2P": {
-        "abs_uncertainty": 629.75,
+        "abs_uncertainty": 631.31,
         "avoided_energy": 2126.64,
         "baseline_projected": 11306.75,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.2961,
+        "fractional_uncertainty": 0.2969,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9180.11,
@@ -465,11 +467,11 @@ GOLDEN = {
         "savings_pct": 0.1881,
     },
     "cp_3PC": {
-        "abs_uncertainty": 514.79,
+        "abs_uncertainty": 516.07,
         "avoided_energy": 1995.03,
         "baseline_projected": 11175.69,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.258,
+        "fractional_uncertainty": 0.2587,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9180.66,
@@ -477,11 +479,11 @@ GOLDEN = {
         "savings_pct": 0.1785,
     },
     "cp_3PCZ": {
-        "abs_uncertainty": 1043.1,
+        "abs_uncertainty": 1045.68,
         "avoided_energy": -316.69,
         "baseline_projected": 8750.52,
         "confidence": 0.9,
-        "fractional_uncertainty": 3.2937,
+        "fractional_uncertainty": 3.3019,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9067.21,
@@ -489,11 +491,11 @@ GOLDEN = {
         "savings_pct": -0.0362,
     },
     "cp_3PH": {
-        "abs_uncertainty": 523.41,
+        "abs_uncertainty": 524.71,
         "avoided_energy": 2200.37,
         "baseline_projected": 11106.81,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.2379,
+        "fractional_uncertainty": 0.2385,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 8906.44,
@@ -501,11 +503,11 @@ GOLDEN = {
         "savings_pct": 0.1981,
     },
     "cp_3PHZ": {
-        "abs_uncertainty": 993.91,
+        "abs_uncertainty": 996.36,
         "avoided_energy": -909.66,
         "baseline_projected": 8329.42,
         "confidence": 0.9,
-        "fractional_uncertainty": 1.0926,
+        "fractional_uncertainty": 1.0953,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9239.08,
@@ -513,11 +515,11 @@ GOLDEN = {
         "savings_pct": -0.1092,
     },
     "cp_4P": {
-        "abs_uncertainty": 162.81,
+        "abs_uncertainty": 163.21,
         "avoided_energy": 1675.89,
         "baseline_projected": 11090.27,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.0971,
+        "fractional_uncertainty": 0.0974,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9414.38,
@@ -525,11 +527,11 @@ GOLDEN = {
         "savings_pct": 0.1511,
     },
     "cp_5P": {
-        "abs_uncertainty": 107.33,
+        "abs_uncertainty": 107.6,
         "avoided_energy": 1612.69,
         "baseline_projected": 10870.82,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.0666,
+        "fractional_uncertainty": 0.0667,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9258.12,
@@ -537,11 +539,11 @@ GOLDEN = {
         "savings_pct": 0.1484,
     },
     "cp_5PZ": {
-        "abs_uncertainty": 488.21,
+        "abs_uncertainty": 489.43,
         "avoided_energy": -770.23,
         "baseline_projected": 8348.28,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.6339,
+        "fractional_uncertainty": 0.6354,
         "fsu_autocorrelation_adjusted": True,
         "n_effective": 196.54,
         "reporting_actual": 9118.51,
@@ -549,11 +551,11 @@ GOLDEN = {
         "savings_pct": -0.0923,
     },
     "degreeday": {
-        "abs_uncertainty": 66.93,
+        "abs_uncertainty": 67.85,
         "avoided_energy": 571.45,
         "baseline_projected": 5525.09,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.1171,
+        "fractional_uncertainty": 0.1187,
         "fsu_autocorrelation_adjusted": False,
         "n_effective": 36.0,
         "reporting_actual": 4953.65,
@@ -561,7 +563,7 @@ GOLDEN = {
         "savings_pct": 0.1034,
     },
     "isolation": {
-        "abs_uncertainty": 78.18,
+        "abs_uncertainty": 78.21,
         "accept": True,
         "adjusted_baseline": 11502.44,
         "boundary": "",
@@ -578,7 +580,7 @@ GOLDEN = {
     # #21 (21a) deliberately changed this band: the t is now df-aware (min(n - p) = 58 -> 1.671)
     # where it used the large-sample 1.645, so 23.79 -> 24.17 (x 1.671/1.645). The saving is as was.
     "isolation_normalized": {
-        "abs_uncertainty": 24.17,
+        "abs_uncertainty": 24.18,
         "confidence": 0.9,
         "fractional_uncertainty": 0.0457,
         "n_normal_periods": 12,
@@ -588,9 +590,9 @@ GOLDEN = {
         "savings_pct": 0.2333,
     },
     "normalized": {
-        "abs_uncertainty": 15.36,
+        "abs_uncertainty": 15.43,
         "confidence": 0.9,
-        "fractional_uncertainty": 0.1334,
+        "fractional_uncertainty": 0.1341,
         "n_normal_periods": 12,
         "nac_baseline": 863.13,
         "nac_reporting": 748.0,
