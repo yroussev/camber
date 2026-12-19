@@ -49,6 +49,10 @@ result ("AHU-1 passes leaking_valve" citing a fault re-judged ok) needs the re-j
 fact is that rule's result or that comparison; said of the text, the work or the writer ("the
 rules checked this answer"), as a status ("Checked by the rules", "Status: checked by the
 rules") or of a finding ("the reference confirms the leak"), it still is.
+
+(11) A heading that names a unit with its number apart ("# AHU 1 triage", "# Triage of air
+handling unit 1") is structure, as "# AHU-1 triage" is; a measure after the number ("# Chiller 2
+kW above") or a verdict ("# AHU 1 fails") is still said.
 """
 
 import os
@@ -634,3 +638,23 @@ def test_a_check_of_the_data_said_of_its_doer(judge, draft):
 )
 def test_a_claim_of_checking_is_still_one(judge, draft):
     assert _verdict(judge, draft) != "supported", draft
+
+
+def _kept(judge, draft):
+    r = judge({"key": "k", "draft": draft, "facts": [], "allowed": ALLOWED, "names": {}})
+    return r["grounded"] and not r["sentences"] and r["verified_text"] == draft
+
+
+@pytest.mark.parametrize(
+    "draft",
+    ["# AHU 1 triage", "# Air handler 1 triage", "# AHU 1", "# Triage of air handling unit 1"],
+)
+def test_a_heading_naming_a_unit_by_its_number(judge, draft):
+    assert _kept(judge, draft), draft
+
+
+@pytest.mark.parametrize(
+    "draft", ["# Chiller 2 kW above", "# AHU 1 fails", "# AHU 1 has 3 faults", "# Pump 2 at 80%"]
+)
+def test_a_heading_with_a_measure_or_verdict_is_said(judge, draft):
+    assert not _kept(judge, draft), draft

@@ -87,6 +87,11 @@ def test_corpus_entry(judge, entry):
         by_text.setdefault(" ".join(text.split()), verdict)
     for s in exp.get("sentences", []):
         got = by_text.get(" ".join(s["text"].split()))
+        if got is None and s["verdict"] == "supported":
+            # structure (a heading) is not judged: kept means it stays in the verified text
+            kept = " ".join(s["text"].split()) in " ".join(r.get("verified_text", "").split())
+            assert kept, (where, "sentence not kept", s["text"], r["sentences"])
+            continue
         assert got is not None, (where, "sentence not found", s["text"], r["sentences"])
         assert (got == "supported") == (s["verdict"] == "supported"), (where, s["text"], got)
 

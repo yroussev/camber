@@ -866,8 +866,19 @@ def _states_nothing(body: str) -> bool:
             return False
         if any(_VERDICT.get(w) in _ASSURANCE for w in kept):
             return False
-    p = _parse(whole, ())
+    # (#344) a unit spelled with its number apart ("AHU 1", "Air handler 1", "air handling unit
+    # 1") names it, as "AHU-1" does: its number is no figure
+    p = _parse(_UNIT_SPELLED.sub("unit_name", whole), ())
     return not (p.qty or p.dates or p.times)
+
+
+#: (#344) an equipment word, then its number alone (not a measure: "Chiller 2 kW" is one)
+_UNIT_SPELLED = re.compile(
+    r"\b(?:AHU|RTU|VAV|FCU|MAU|DOAS|air[ -]handl(?:er|ing\s+unit)|rooftop\s+unit|chiller|"
+    r"boiler|pump|fan\s+coil(?:\s+unit)?|unit)\s+#?\d{1,3}\b(?![.,]\d|\s*(?:%|°|(?:k?w|kwh|mwh|btu|cfm|gpm|psi|psig|pa|hp|tons?|hz|rpm|f|c|in|ft|"
+    r"inwc|degrees?|percent|hours?|h|days?|samples?|points?|faults?|warns?|times?)\b))",
+    re.I,
+)
 
 
 def _is_label(sentence: str) -> bool:
