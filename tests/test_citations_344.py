@@ -39,6 +39,10 @@ cost is calculated").
 recent months", "since installation"); a re-judged finding said to outlast its re-judge in other
 words ("survives the re-judge", "remains after the bias is taken off"); two counted labels
 compared ("more points are suspect than trusted") against the counts.
+
+(9) A site said after "within" or by a site word ("Within site-north there is no valve leak", "At
+the site level, ...") needs a fact about the whole site; a re-judge's verdict said as the rule's
+result ("AHU-1 passes leaking_valve" citing a fault re-judged ok) needs the re-judge said.
 """
 
 import os
@@ -541,3 +545,45 @@ TC = "[F1@sensor_trust-eba6a7]"
 def test_two_counted_labels_compared(judge, false, true):
     assert _site(judge, false, [TRUSTF]) != "supported", false
     assert _site(judge, true, [TRUSTF]) == "supported", true
+
+
+LEAK_OK = {
+    "id": "F1@finding_detail-8ed48b",
+    "kind": "finding",
+    "equip": "AHU-2",
+    "facility_id": "site-north",
+    "rule": "leaking_valve",
+    "text": (
+        '"AHU-2" leaking_valve (ok): "AHU-2": no valve leak -- with both valves shut, air holds '
+        "near the 2F fan-heat allowance"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "Within site-north there is no valve leak [F1@finding_detail-8ed48b].",
+        "At the site level, there is no valve leak [F1@finding_detail-8ed48b].",
+    ],
+)
+def test_a_site_said_another_way_needs_a_site_fact(judge, draft):
+    assert _site(judge, draft, [LEAK_OK]) != "supported", draft
+    unit = "AHU-2 has no valve leak [F1@finding_detail-8ed48b]."
+    assert _site(judge, unit, [LEAK_OK]) == "supported"
+
+
+REJUDGED1 = {**REJUDGED, "id": "R1@finding_detail-b79e79"}
+
+
+def test_a_rejudges_verdict_said_as_the_rules(judge):
+    false = "AHU-1 passes leaking_valve [F2@rule_run-6c7c46] [R1@finding_detail-b79e79]."
+    assert _verdict(judge, false, [F2, REJUDGED1]) != "supported"
+    true = (
+        "Re-judged with the bias taken off, AHU-1 passes leaking_valve [F2@rule_run-6c7c46] "
+        "[R1@finding_detail-b79e79]."
+    )
+    assert _verdict(judge, true, [F2, REJUDGED1]) == "supported"
+    # what the re-judge shows of the equipment is the fact's (#328)
+    valve = "The heating valve of AHU-1 did not leak [R1@finding_detail-b79e79]."
+    assert _verdict(judge, valve, [REJUDGED1]) == "supported"

@@ -5175,6 +5175,32 @@ def _negated_said_problems(p: _Parsed, facts: list) -> list:
     return out
 
 
+#: (#344) words that say a result is a re-judge's, with an input corrected
+_REJUDGE_TALK = re.compile(
+    r"\b(?:re-?judg\w*|correct\w*|uncorrect\w*|bias\w*|offset|adjust\w*|taken\s+off|removed|"
+    r"explain\w*|would|once|after|if|when|without\s+the|account\w*\s+for|reference)\b",
+    re.I,
+)
+
+
+def _rejudged_as_own_problems(p: _Parsed, facts: list, text: str) -> list:
+    """(#344) A re-judge's verdict said as the rule's result: "AHU-1 passes leaking_valve" citing
+    a fault re-judged ok with its sensor corrected. Where a cited fact is a re-judge whose verdict
+    is not the finding's severity, a sentence that gives a rule that verdict must say it is the
+    re-judge's ("corrected for the bias", "once re-judged", "after the offset is taken off").
+    What the re-judge shows of the equipment ("the valve did not leak") is the fact's (#328)."""
+    rj = [fc for fc in facts if fc.kind == "reference_effect" and fc.superseded and fc.own]
+    if not rj or not p.rules or _REJUDGE_TALK.search(text or _UNMASK.sub(" ", p.masked)):
+        return []
+    said = set(p.verdicts) & set().union(*(fc.own for fc in rj))
+    if said:
+        return [
+            f"{sorted(said)[0]}: said as the rule's result, but the cited fact gives it only for "
+            "the re-judge with the input corrected"
+        ]
+    return []
+
+
 def _rule_verdict_problems(p: _Parsed, facts: list) -> list:
     """(#344) A verdict a sentence says of a named rule is that rule's own: some cited fact that
     names the rule gives it, not only in its "conditional on ... warn" (the sensor comparison's)
@@ -8368,7 +8394,15 @@ def _claim_problems(
             + _set_problems(p, facts, vocab, text, [st for st in p.sets if st.neg and st.pred < 0])
         )
     why = _name_problems(p, facts, vocab, text) + _rule_verdict_problems(p, facts)
-    why += (_off_hours_problems(p, facts) + _negated_said_problems(p, facts)) if text else []
+    why += (
+        (
+            _off_hours_problems(p, facts)
+            + _negated_said_problems(p, facts)
+            + _rejudged_as_own_problems(p, facts, text)
+        )
+        if text
+        else []
+    )
     # (#342) a verdict only a finding's "conditional on ... warn" gives is the comparison's: it
     # supports no verdict of the finding ("AHU-1 warns on leaking_valve" against its fault)
     talk = bool(_COND_TALK.search(text or _UNMASK.sub(" ", p.masked)))
@@ -9348,6 +9382,11 @@ def _param_problems(vis: str, mine: list) -> tuple:
 _CONDITION_LEAD = frozenset("if when assuming provided unless once given".split())
 
 
+#: the words before a site a sentence says something of ("no leak at site-north"); (#344)
+#: "within", "throughout", "inside"
+_SITE_PREP = frozenset("on at for across of in within throughout inside".split())
+
+
 def _site_subject(p: _Parsed, facts: list, vis: str) -> str:
     """(#342) The site a sentence that names no unit says something of: one it opens with ("The
     site has no leak", "ds-x meets daily acceptance", "Overall, site-north is ..."), or one it
@@ -9374,10 +9413,23 @@ def _site_subject(p: _Parsed, facts: list, vis: str) -> str:
             return str(p.marks.get(t, t))
     for i in range(1, n):
         t = toks[i][1]
-        if toks[i - 1][1].lower() in ("on", "at", "for", "across", "of", "in") and (
+        if toks[i - 1][1].lower() in _SITE_PREP and (
             t in p.marks and str(p.marks[t]).lower() in facs
         ):
             return str(p.marks[t])
+        # (#344) "at the site level", "across the whole plant", "site-wide"
+        if (
+            t.lower() in _SITE_WORDS
+            and i >= 2
+            and toks[i - 1][1].lower() in ("the", "whole", "entire")
+            and (
+                toks[i - 2][1].lower() in _SITE_PREP - {"of", "in", "on"}
+                or (i >= 3 and toks[i - 3][1].lower() in _SITE_PREP - {"of", "in", "on"})
+            )
+        ):
+            return t
+    if any(t[1].lower() in ("site-wide", "sitewide", "plant-wide", "plantwide") for t in toks):
+        return "the site"
     return ""
 
 
