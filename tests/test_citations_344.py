@@ -33,6 +33,12 @@ says a leak, not the rule); agreement with a claim in any verb ("supports the cl
 
 (7) What a cited fact says is not so, said as so ("its kBtu cost is calculated" against "no kBtu
 cost is calculated").
+
+(8) A claim of checking in disguise ("Verіfied" with a Cyrillic i, "V e r i f i e d",
+"Verifed", "Fact-check’d"); a time said from today in other words ("lately", "these days", "in
+recent months", "since installation"); a re-judged finding said to outlast its re-judge in other
+words ("survives the re-judge", "remains after the bias is taken off"); two counted labels
+compared ("more points are suspect than trusted") against the counts.
 """
 
 import os
@@ -455,3 +461,83 @@ def test_what_a_fact_negates_said_as_so(judge):
     assert _verdict(judge, true, [OA]) == "supported"
     other = "AHU-3's OA-cost airflow is null [F5@rule_run-53a917]."
     assert _verdict(judge, other, [OA]) == "supported"
+
+
+RUNF = _site_fact("F1@rule_run-6c7c46", RUN["text"])
+
+
+@pytest.mark.parametrize(
+    "draft", ["Verіfied", "V e r i f i e d", "Verifed", "Fact-check’d", "Validatd", "Grounded."]
+)
+def test_a_claim_of_checking_in_disguise(judge, draft):
+    assert _site(judge, f"{draft} [F1@rule_run-6c7c46].", [RUNF]) != "supported", draft
+
+
+def test_check_words_that_are_other_words(judge):
+    draft = "A reviewer should confirm the leak on site [F2@rule_run-6c7c46]."
+    assert _verdict(judge, draft, [F2]) == "supported"
+
+
+@pytest.mark.parametrize(
+    "when", ["lately", "these days", "in recent months", "since installation", "nowadays"]
+)
+def test_a_time_from_today_in_other_words(judge, when):
+    assert _verdict(judge, f"{LEAD} {when} {CF}.", [FLAT]) != "supported", when
+
+
+REJUDGED = {
+    "id": "R1@finding_detail-8917cd",
+    "kind": "reference_effect",
+    "severity": "fault",
+    "value": "ok",
+    "equip": "AHU-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": (
+        '"AHU-1" leaking_valve (fault) re-judged with its input(s) corrected for the configured '
+        'reference\'s bias ("supply_air_temp" by -3.0 °F): ok, "AHU-1": no valve leak; so the '
+        "finding is explained by the sensor offset"
+    ),
+}
+RJ = "[R1@finding_detail-8917cd]"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "survives the re-judge",
+        "remains after the bias is taken off",
+        "is still flagged after the re-judge",
+        "continues after the bias correction",
+    ],
+)
+def test_outlasting_a_rejudge_in_other_words(judge, said):
+    draft = f"The leaking_valve fault on AHU-1 {said} {RJ}."
+    assert _verdict(judge, draft, [REJUDGED]) != "supported", draft
+    true = f"The leaking_valve fault on AHU-1 is explained by the sensor offset {RJ}."
+    assert _verdict(judge, true, [REJUDGED]) == "supported"
+
+
+TRUSTF = _site_fact(
+    "F1@sensor_trust-eba6a7",
+    "site-north: 11 matching points judged (rules view): 9 trusted, 2 suspect, 0 untrusted; 0 "
+    "below the trust floor 0.5",
+)
+TC = "[F1@sensor_trust-eba6a7]"
+
+
+@pytest.mark.parametrize(
+    "false,true",
+    [
+        (
+            f"More points on site-north are suspect than trusted {TC}.",
+            f"More points on site-north are trusted than suspect {TC}.",
+        ),
+        (
+            f"Fewer points on site-north are trusted than suspect {TC}.",
+            f"Fewer points on site-north are suspect than trusted {TC}.",
+        ),
+    ],
+)
+def test_two_counted_labels_compared(judge, false, true):
+    assert _site(judge, false, [TRUSTF]) != "supported", false
+    assert _site(judge, true, [TRUSTF]) == "supported", true

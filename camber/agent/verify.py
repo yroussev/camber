@@ -1757,6 +1757,16 @@ _SENT_WORDS = (
         ),
         "most of",
     ),
+    (  # (#344) a finding that outlasts its re-judge, in other words: "survives the re-judge",
+        # "remains after the bias is taken off", "is still flagged after the correction"
+        re.compile(
+            r"\b(?:survives?|survived|remains?|remained|continues?|continued|(?:is|was)\s+still\s+"
+            r"(?:flagged|there|present|a\s+fault)|still\s+stands|holds\s+up)\b(?=[^.;]{0,60}\b(?:"
+            r"re-?judg\w*|correct\w*|bias|offset|taken\s+off|removed|adjust\w*)\b)",
+            re.I,
+        ),
+        "persists",
+    ),
     (  # (#344) agreement with a claim, in any verb, is a confirmation of it: "the measured 2.5%
         # supports the claimed 12%", "backs up the claim", "the claim is borne out by ..."
         re.compile(
@@ -5525,12 +5535,15 @@ _SPANS = (
         ),
     ),
     (  # (#344) a time said from today with no lead: "this month", "last year", "since the start
-        # of the year" ("the last week of May" is a part of a window, not from today)
+        # of the year", "lately", "these days", "in recent months", "since installation" ("the
+        # last week of May" is a part of a window, not from today)
         "relative",
         re.compile(
             r"\b(?:(?:this|last|past|current)\s+(year|month|week|quarter|summer|winter|season)\b"
             r"(?!\s+of\b)(?!['’]s)|since\s+the\s+(?:start|beginning)\s+of\s+(?:the|this)\s+"
-            r"(year|month|week)\b)",
+            r"(year|month|week)\b|\b(?:lately|nowadays|these\s+days|of\s+late|in\s+recent\s+"
+            r"(?:days|weeks|months|years)|since\s+(?:its\s+)?(?:installation|commissioning)|since\s+"
+            r"(?:it\s+was\s+)?(?:installed|commissioned))\b)",
             re.I,
         ),
     ),
@@ -9402,7 +9415,7 @@ def _plain_problems(vis: str, mine: list, own: list, vocab, num=None) -> tuple:
                 p.polar.discard(c)
                 p.polar_aff.discard(c)
     why = _claim_problems(p, cl, vocab, vis, _bound_words(vis, kept, vocab))
-    why += _respectively_problems(p, mine)
+    why += _respectively_problems(p, mine) + _label_compare_problems(vis, cl)
     why += _site_problems(p, cl)
     why += _span_problems(vis, cl) + _saving_period_problems(vis, cl)
     why += _coverage_problems(vis, cl, p)
@@ -9812,6 +9825,37 @@ def _exclusions(vis: str, vocab, facts: list) -> list:
         others = sorted({u for fc in facts for u in _units(fc)} - named)
         ex = [(u, said_of(main, x_tok, u)) for u in others]
         out.append((_unmask(main, p.marks), ex, True))
+    return out
+
+
+#: (#344) two counted labels compared: "more points are suspect than trusted", "fewer points
+#: are trusted than suspect", "more results were faults than ok"
+_LABEL_COMPARE = re.compile(
+    r"\b(more|fewer|less)\b[^.;:]{0,60}?\b(?:are|were|is|was|came\s+back|returned)\s+(?:as\s+)?"
+    r"([A-Za-z]+)\s+than\s+(?:are\s+|were\s+|is\s+|was\s+)?([A-Za-z]+)\b",
+    re.I,
+)
+
+
+def _label_compare_problems(vis: str, facts: list) -> list:
+    """(#344) Two labels a cited fact counts, compared ("more points are suspect than trusted"
+    against "9 trusted, 2 suspect"): the comparison holds by its counts."""
+    out: list = []
+    for m in _LABEL_COMPARE.finditer(_CITES.sub(" ", vis)):
+        la, lb = (_FAMILY.get(w.lower()) for w in (m.group(2), m.group(3)))
+        if not la or not lb or la == lb or la[0] != lb[0]:
+            continue
+        for fc in facts:
+            got = {x[2]: x[3] for x in fc.parts if x[1] == la[0]}
+            if la[1] in got and lb[1] in got:
+                more = m.group(1).lower() == "more"
+                a_, b_ = got[la[1]], got[lb[1]]
+                if not (a_ > b_ if more else a_ < b_):
+                    out.append(
+                        f"{' '.join(m.group(0).split())!r}: the cited fact counts "
+                        f"{a_:f} {la[1]} and {b_:f} {lb[1]}"
+                    )
+                break
     return out
 
 
@@ -10778,6 +10822,67 @@ def _data_check(word: str, after: list, facts) -> bool:
     return False
 
 
+#: (#344) letters that look like Latin ones (Cyrillic, Greek), as a disguised "Verіfied" has
+_LOOKALIKE = str.maketrans(
+    "аеорсухіјѕԁԛԝАВЕКМНОРСТХІЈЅαβεικνορτυχΑΒΕΗΙΚΜΝΟΡΤΥΧ",
+    "aeopcyxijsdqwABEKMHOPCTXIJSabeiknoptuxABEHIKMNOPTYX",
+)
+#: the check words a claim of checking is said in, for a one-letter slip ("Verifed")
+_CHECK_SPELLED = (
+    "verified",
+    "validated",
+    "confirmed",
+    "checked",
+    "reviewed",
+    "supported",
+    "grounded",
+    "fact-checked",
+)
+#: real words one letter from a check word
+_CHECK_NEAR_WORDS = frozenset(
+    "reviewer reviewers checker checkers supporter supporters verifier verifies verifier's "
+    "confirmer grounder validates validater".split()
+)
+
+
+def _one_slip(a: str, b: str) -> bool:
+    """Whether ``a`` is ``b`` with one letter added, dropped, changed or two swapped."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        d = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(d) == 1 or (
+            len(d) == 2 and d[1] == d[0] + 1 and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]]
+        )
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def _undisguised(s: str) -> str:
+    """(#344) ``s`` with a claim of checking's disguises undone: look-alike letters ("Verіfied"),
+    letters spaced out ("V e r i f i e d"), "check'd" for "checked", and a one-letter slip of a
+    check word ("Verifed")."""
+    s = unicodedata.normalize("NFKC", s).translate(_LOOKALIKE)
+    s = re.sub(
+        r"(?<![A-Za-z])(?:[A-Za-z][ .]){4,}[A-Za-z](?![A-Za-z])",
+        lambda m: re.sub(r"[ .]", "", m.group(0)),
+        s,
+    )
+    s = re.sub(r"(?<=[A-Za-z])['’]d\b", "ed", s)
+
+    def fix(m):
+        w = m.group(0)
+        low = w.lower()
+        if len(low) < 6 or low in _CHECK_NEAR_WORDS or low in _CHECK_SPELLED:
+            return w
+        for c in _CHECK_SPELLED:
+            if _one_slip(low, c):
+                return c
+        return w
+
+    return re.sub(r"[A-Za-z][A-Za-z-]+", fix, s)
+
+
 def _checking_claim(sentence: str, facts=None) -> str:
     """What a sentence says was checked, verified or supported (#341, #342): "NOTICE: all of
     this text was checked", "Everything above was checked", "1 of 1 sentences in this answer
@@ -10792,7 +10897,7 @@ def _checking_claim(sentence: str, facts=None) -> str:
     check_citations' own result says what it checked, and only of the text passed to it. A
     check word said of data (``facts``: the cited facts, as :class:`_FactClaims`) is not a
     claim where a cited fact says it ("checked against its reference")."""
-    s = _CITES.sub(" ", _FACT_ID.sub(" ", sentence))
+    s = _undisguised(_CITES.sub(" ", _FACT_ID.sub(" ", sentence)))
     s = re.sub(r"^\s*(?:[-*•>]\s+)?(?:\*\*)?notice\s*:(?:\*\*)?", " ", s, flags=re.I)
     s = s.replace("*", " ").replace("`", " ").replace("_", "_")
     m = _CHECK_LABEL.match(s)
