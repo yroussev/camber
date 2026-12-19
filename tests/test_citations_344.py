@@ -30,6 +30,9 @@ span", "the earliest span", "the middle span", "span 3") is the one the facts nu
 valve", "fails supply air control", "the leaking valve rule"), is that rule ("has a leaking valve"
 says a leak, not the rule); agreement with a claim in any verb ("supports the claimed 12%",
 "backs up the claim", "the claim is borne out by") is a confirmation, which no cited fact gives.
+
+(7) What a cited fact says is not so, said as so ("its kBtu cost is calculated" against "no kBtu
+cost is calculated").
 """
 
 import os
@@ -431,3 +434,24 @@ def test_a_claim_said_as_the_claims_own_figure(judge):
     assert _verdict(judge, f"The claim states 12% {AC}.", [SAVING, CLAIM]) == "supported"
     draft = f"The measured 2.5% is below the claimed 12% {AC}."
     assert _verdict(judge, draft, [SAVING, CLAIM]) == "supported"
+
+
+OA = {
+    "id": "F5@rule_run-53a917",
+    "kind": "finding",
+    "equip": "AHU-3",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "rule": "outdoor_air_fraction",
+    "text": '"AHU-3" outdoor_air_fraction (fault): "AHU-3": OAF median 45%; null: oa_cost_airflow; '
+    "oa_cost_kbtu_declined: no trended supply airflow (none is trended), so its excess outside air "
+    "is not costed in kBtu (no kBtu cost is calculated; oa_cost_excess_cool_kbtu is null)",
+}
+
+
+def test_what_a_fact_negates_said_as_so(judge):
+    false = "Its kBtu cost is calculated [F5@rule_run-53a917]."
+    assert _verdict(judge, false, [OA]) != "supported"
+    true = "No kBtu cost is calculated for AHU-3 [F5@rule_run-53a917]."
+    assert _verdict(judge, true, [OA]) == "supported"
+    other = "AHU-3's OA-cost airflow is null [F5@rule_run-53a917]."
+    assert _verdict(judge, other, [OA]) == "supported"

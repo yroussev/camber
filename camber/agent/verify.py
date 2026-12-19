@@ -5141,6 +5141,30 @@ def _off_hours_problems(p: _Parsed, facts: list) -> list:
     return [f"{said[0]!r} hours: the cited facts give occupied hours only"]
 
 
+def _negated_said_problems(p: _Parsed, facts: list) -> list:
+    """(#344) What a cited fact says is not so, said as so: "its kBtu cost is calculated" against
+    "no kBtu cost is calculated". A fact's negation of two or more words (what it negates and
+    what it says of it) that the sentence affirms every one of, where no cited fact affirms them
+    all itself."""
+    out: list = []
+    for fc in facts:
+        for n in fc.claims.negs:
+            # a zero or a "no ..." that says what is not done of it ("no kBtu cost is
+            # calculated"); a bare "not costed" shares its words with too much else
+            if n.kind not in ("zero", "np") or not n.pred or n.verdict:
+                continue
+            said = set(n.words) | set(n.pred)
+            if len(said) < 2 or n.head not in said or said & _FAMILY_STEMS:
+                continue  # "0 untrusted": a count of a label, which the counts read
+            if not said <= p.affirmed:
+                continue
+            if any(said <= g.claims.affirmed for g in facts):
+                continue
+            out.append(f"{n.raw!r}: the cited fact {fc.id!r} says it is not so")
+            break
+    return out
+
+
 def _rule_verdict_problems(p: _Parsed, facts: list) -> list:
     """(#344) A verdict a sentence says of a named rule is that rule's own: some cited fact that
     names the rule gives it, not only in its "conditional on ... warn" (the sensor comparison's)
@@ -8331,7 +8355,7 @@ def _claim_problems(
             + _set_problems(p, facts, vocab, text, [st for st in p.sets if st.neg and st.pred < 0])
         )
     why = _name_problems(p, facts, vocab, text) + _rule_verdict_problems(p, facts)
-    why += _off_hours_problems(p, facts) if text else []
+    why += (_off_hours_problems(p, facts) + _negated_said_problems(p, facts)) if text else []
     # (#342) a verdict only a finding's "conditional on ... warn" gives is the comparison's: it
     # supports no verdict of the finding ("AHU-1 warns on leaking_valve" against its fault)
     talk = bool(_COND_TALK.search(text or _UNMASK.sub(" ", p.masked)))
