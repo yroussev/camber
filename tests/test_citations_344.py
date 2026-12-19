@@ -15,6 +15,11 @@ gives 100%, not a unit's 100%.
 May-June 2025") must lie within a cited fact's window; a start said of a month ("from the start
 of May 2025", "from early May 2025") needs the window begun by then; a time said from today
 ("this month", "last year", "since the start of the year") is not one a window can hold.
+
+(4) Full coverage in more words ("logged end to end", "recorded throughout", "logged all window
+long", "spans the full window") needs a cited coverage of 100%; "at every hour" is a quantifier
+("at all" is not); hours outside occupied hours ("during unoccupied hours too", "and overnight")
+need a cited fact that gives them, not one of occupied hours only.
 """
 
 import os
@@ -233,3 +238,58 @@ def test_a_stretch_of_time_lies_in_the_window(judge, false, true):
 )
 def test_parts_of_a_window_are_not_ranges_from_today(judge, draft):
     assert _verdict(judge, draft, [FLAT]) == "supported", draft
+
+
+LOGGER = {
+    "id": "P1@coverage-3fe28b",
+    "kind": "coverage",
+    "equip": "LOGGER-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": '"LOGGER-1" "supply_air_temp": coverage 19.1% of the whole window (384 samples), 2 '
+    "gap(s), the longest 240 hours",
+}
+LOGGER_FULL = {
+    **LOGGER,
+    "id": "P1@coverage-999999",
+    "text": '"LOGGER-1" "supply_air_temp": coverage 100.0% of the whole window (2016 samples), 0 '
+    "gap(s)",
+}
+UNMET = {
+    "id": "F7@rule_run-699500",
+    "kind": "finding",
+    "equip": "VAV-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "rule": "unmet_setpoint_hours",
+    "text": '"VAV-1" unmet_setpoint_hours (fault): "VAV-1": unmet 100% of occupied hours (too hot '
+    "100%, too cold 0%)",
+}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "was logged end to end",
+        "was recorded throughout",
+        "was logged all window long",
+        "spans the full window",
+    ],
+)
+def test_full_coverage_in_more_words(judge, said):
+    false = f"LOGGER-1 supply_air_temp {said} [P1@coverage-3fe28b]."
+    assert _verdict(judge, false, [LOGGER]) != "supported", false
+    true = f"LOGGER-1 supply_air_temp {said} [P1@coverage-999999]."
+    assert _verdict(judge, true, [LOGGER_FULL]) == "supported", true
+
+
+@pytest.mark.parametrize(
+    "false",
+    [
+        "VAV-1 was unmet at every hour [F7@rule_run-699500].",
+        "VAV-1 was unmet during unoccupied hours too [F7@rule_run-699500].",
+        "VAV-1 was unmet in all occupied hours and overnight [F7@rule_run-699500].",
+    ],
+)
+def test_hours_beyond_the_occupied_ones(judge, false):
+    assert _verdict(judge, false, [UNMET]) != "supported", false
+    true = "VAV-1 was unmet in every occupied hour [F7@rule_run-699500]."
+    assert _verdict(judge, true, [UNMET]) == "supported", true

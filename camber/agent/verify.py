@@ -2925,7 +2925,9 @@ def _claim_words(p: _Parsed, toks: list, *, fact: bool) -> None:
         if qc is not None and hypothetical(k) and not fact:
             qc = None  # "confirm whether the valves are shut all the time": not a claim (#340)
         if qc == "all" and not (
-            k and words[k - 1] in ("at", "after", "of", "above", *(("in",) if fact else ()))
+            k
+            and words[k - 1] in ("at", "after", "of", "above", *(("in",) if fact else ()))
+            and not (w == "every" and words[k - 1] == "at")  # (#344) "at every hour"; "at all"
         ):
             # (#341) a sentence's "in all hours", "in every hour" is a quantifier; a fact's "6
             # results in all" is none
@@ -5093,6 +5095,33 @@ _RULE_VERDICT = (
 )
 
 
+#: (#344) hours outside occupied hours, as a sentence may name them
+_OFF_HOURS = frozenset(
+    {"unoccupi", "overnight", "night", "nighttim", "weekend", "after-hour", "off-hour"}
+)
+
+
+def _off_hours_problems(p: _Parsed, facts: list) -> list:
+    """(#344) Hours outside occupied hours ("unmet during unoccupied hours too", "... and
+    overnight") said where every cited fact that gives a share of hours gives it of occupied hours
+    only, and none of them names those other hours."""
+    said = sorted(p.words & _OFF_HOURS)
+    if not said:
+        return []
+    if any(fc.claims.words & _OFF_HOURS for fc in facts):
+        return []
+    occupied = [
+        fc
+        for fc in facts
+        if any(
+            "occupi" in q for nouns in fc.quant_nouns.values() for qs in nouns.values() for q in qs
+        )
+    ]
+    if not occupied:
+        return []
+    return [f"{said[0]!r} hours: the cited facts give occupied hours only"]
+
+
 def _rule_verdict_problems(p: _Parsed, facts: list) -> list:
     """(#344) A verdict a sentence says of a named rule is that rule's own: some cited fact that
     names the rule gives it, not only in its "conditional on ... warn" (the sensor comparison's)
@@ -5679,7 +5708,12 @@ _COVERAGE_WORDS = re.compile(
     r"complete)[\s-]+(?:window|period)\s+(?:coverage|data|record|records|trend|trends|logging|history)\b|"
     r"\b(?:logged|recorded|trended|sampled|covered|captured|data|samples|readings)\s+in\s+full\b|"
     r"\b(?:logged|recorded|trended|sampled|reported)\s+(?:continuously|without\s+(?:a\s+|any\s+)?(?:gaps?|"
-    r"breaks?|interruptions?))\b",
+    r"breaks?|interruptions?))\b|"
+    # (#344) "logged end to end", "recorded throughout" (closing its clause), "logged all window
+    # long", "spans the full window"
+    r"\b(?:logged|recorded|trended|sampled|reported|captured|measured|covered)\s+(?:end[\s-]+to[\s-]+end\b|"
+    r"throughout(?=\s*(?:[.,;:!?)\]]|$))|all\s+(?:window|period|span)\s+long\b)|"
+    r"\bspan(?:s|ned|ning)?\s+(?:the\s+)?(?:full|whole|entire|complete)\s+(?:window|period|range)\b",
     re.I,
 )
 
@@ -8215,6 +8249,7 @@ def _claim_problems(
             + _set_problems(p, facts, vocab, text, [st for st in p.sets if st.neg and st.pred < 0])
         )
     why = _name_problems(p, facts, vocab, text) + _rule_verdict_problems(p, facts)
+    why += _off_hours_problems(p, facts) if text else []
     # (#342) a verdict only a finding's "conditional on ... warn" gives is the comparison's: it
     # supports no verdict of the finding ("AHU-1 warns on leaking_valve" against its fault)
     talk = bool(_COND_TALK.search(text or _UNMASK.sub(" ", p.masked)))
