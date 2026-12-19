@@ -20,6 +20,11 @@ of May 2025", "from early May 2025") needs the window begun by then; a time said
 long", "spans the full window") needs a cited coverage of 100%; "at every hour" is a quantifier
 ("at all" is not); hours outside occupied hours ("during unoccupied hours too", "and overnight")
 need a cited fact that gives them, not one of occupied hours only.
+
+(5) A year or a date said of a saving lies in its reporting period and one said of its baseline
+in the baseline period, where a cited fact gives both ("saved 2.5% from 2016-01-01 to
+2016-12-31", "baselined on 2017 and saved 2.5% in 2016"); a span said by its place ("the last
+span", "the earliest span", "the middle span", "span 3") is the one the facts number so.
 """
 
 import os
@@ -293,3 +298,76 @@ def test_hours_beyond_the_occupied_ones(judge, false):
     assert _verdict(judge, false, [UNMET]) != "supported", false
     true = "VAV-1 was unmet in every occupied hour [F7@rule_run-699500]."
     assert _verdict(judge, true, [UNMET]) == "supported", true
+
+
+SAVING = {
+    "id": "F8@mv_summary-da68ea",
+    "kind": "finding",
+    "equip": "METER-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": '"METER-1" mv_savings (info): "METER-1": avoided energy 2,915 (2.5%) ± 4,971 at 90% '
+    "over 365 reporting days; baseline period 2016-01-01 to 2016-12-31 (the year 2016), "
+    "reporting period 2017-01-01 to 2017-12-31 (the year 2017)",
+}
+SC = "[F8@mv_summary-da68ea]"
+
+
+@pytest.mark.parametrize(
+    "false,true",
+    [
+        (
+            f"METER-1 saved 2.5% from 2016-01-01 to 2016-12-31 {SC}.",
+            f"METER-1 saved 2.5% from 2017-01-01 to 2017-12-31 {SC}.",
+        ),
+        (
+            f"METER-1 was baselined on 2017 and saved 2.5% in 2016 {SC}.",
+            f"METER-1 was baselined on 2016 and saved 2.5% in 2017 {SC}.",
+        ),
+        (
+            f"METER-1 saved 2.5% in 2016, against a 2017 baseline {SC}.",
+            f"METER-1 saved 2.5% in 2017, against a 2016 baseline {SC}.",
+        ),
+        (
+            f"In 2016, METER-1 saved 2.5%; its baseline is from 2017 {SC}.",
+            f"In 2017, METER-1 saved 2.5%; its baseline is from 2016 {SC}.",
+        ),
+    ],
+)
+def test_a_saving_and_its_baseline_keep_their_periods(judge, false, true):
+    assert _verdict(judge, false, [SAVING]) != "supported", false
+    assert _verdict(judge, true, [SAVING]) == "supported", true
+
+
+def _span(n: int, day: int, end: str, hours: str) -> dict:
+    return {
+        "id": f"S{n}@finding_detail-b79e79",
+        "kind": "span",
+        "equip": "AHU-1",
+        "facility_id": "ds-synthetic-ahu-sensor-bias",
+        "text": f'"AHU-1" leaking_valve flagged span {n} of 3 in time order: 2025-05-{day} 06:00 '
+        f"to 2025-05-{day} {end}, {hours} hours",
+    }
+
+
+SPANS = [_span(1, 14, "08:45", "3"), _span(2, 15, "08:30", "2.75"), _span(3, 16, "08:00", "2.25")]
+SPC = "[S1@finding_detail-b79e79] [S2@finding_detail-b79e79] [S3@finding_detail-b79e79]"
+
+
+@pytest.mark.parametrize(
+    "place,hours,wrong",
+    [
+        ("last", "2.25", "3"),
+        ("final", "2.25", "3"),
+        ("earliest", "3", "2.25"),
+        ("middle", "2.75", "3"),
+    ],
+)
+def test_a_span_said_by_its_place(judge, place, hours, wrong):
+    assert _verdict(judge, f"The {place} span lasted {wrong} hours {SPC}.", SPANS) != "supported"
+    assert _verdict(judge, f"The {place} span lasted {hours} hours {SPC}.", SPANS) == "supported"
+
+
+def test_a_span_said_by_its_number(judge):
+    assert _verdict(judge, f"Span 3 lasted 3 hours {SPC}.", SPANS) != "supported"
+    assert _verdict(judge, f"Span 3 lasted 2.25 hours {SPC}.", SPANS) == "supported"
+    assert _verdict(judge, f"Span 1 lasted 3 hours, on 2025-05-14 {SPC}.", SPANS) == "supported"

@@ -5624,6 +5624,69 @@ def _holds(need: tuple, w: tuple) -> bool:
     return False
 
 
+#: (#344) the words of a saving and of its baseline, and a year or a date said with them
+_SAVE_WORD = re.compile(r"\b(?:sav\w*|avoid\w*|reduc\w*|cut|consum\w*|reporting)\b", re.I)
+_BASE_WORD = re.compile(r"\bbaselin\w*", re.I)
+_CONJ_BREAK = frozenset("and or but then while whereas so yet".split())
+_YEAR_OR_DATE = re.compile(
+    r"(?<![\d\-/.])((?:19|20)\d\d)(?:-(\d\d)-(\d\d))?(?![\d/]|-(?!\d\d-\d\d))"
+)
+
+
+def _saving_period_problems(vis: str, facts: list) -> list:
+    """(#344) A year or a date said of a saving lies in its reporting period, and one said of its
+    baseline in the baseline period, where a cited fact gives both: "saved 2.5% from 2016-01-01
+    to 2016-12-31", "baselined on 2017 and saved 2.5% in 2016" against a 2016 baseline and a 2017
+    reporting period. Each is the baseline's when "baseline" follows it ("a 2017 baseline"), else
+    that of the nearest saving or baseline word before it, or failing one, after it. (A bare year
+    of a saving in a sentence with no baseline word is :func:`_span_problems`'.)"""
+    s = _CITES.sub(" ", vis)
+    rep = sorted({w for fc in facts for w in fc.windows if w not in fc.base_windows})
+    base = sorted({w for fc in facts for w in fc.base_windows})
+    if not rep or not base:
+        return []
+    marks = sorted(
+        [(m.start(), "save") for m in _SAVE_WORD.finditer(s)]
+        + [(m.start(), "base") for m in _BASE_WORD.finditer(s)]
+    )
+    if not any(k == "save" for _a, k in marks):
+        return []
+    plain = not any(k == "base" for _a, k in marks)
+    why: list = []
+    for m in _YEAR_OR_DATE.finditer(s):
+        if plain and not m.group(2):
+            continue  # a bare year with no baseline word: _span_problems reads it
+        y = int(m.group(1))
+        try:
+            day = date(y, int(m.group(2)), int(m.group(3))) if m.group(2) else None
+        except ValueError:
+            continue
+        # "a 2017 baseline", "a 2016 daily baseline", "2017 avoided energy": the word it qualifies
+        nxt = re.findall(r"[A-Za-z][\w-]*", s[m.end() : m.end() + 40])[:2] + ["", ""]
+        if _BASE_WORD.fullmatch(nxt[0]) or (
+            _BASE_WORD.fullmatch(nxt[1]) and nxt[0].lower() not in _CONJ_BREAK
+        ):
+            side = "base"
+        elif _SAVE_WORD.fullmatch(nxt[0]):
+            side = "save"
+        else:
+            before = [k for at, k in marks if at < m.start()]
+            after = [k for at, k in marks if at > m.end()]
+            side = before[-1] if before else (after[0] if after else "")
+        wins = rep if side == "save" else base if side == "base" else []
+        if not wins:
+            continue
+        if day is not None:
+            ok = any(a <= day <= b for a, b in wins)
+        else:
+            ok = any(a.year <= y <= b.year for a, b in wins)
+        if not ok:
+            what = "the saving's reporting period" if side == "save" else "the baseline period"
+            given = ", ".join(f"{a} to {b}" for a, b in wins[:3])
+            why.append(f"{m.group(0)!r}: {what} is {given}, not that")
+    return why
+
+
 def _span_problems(vis: str, facts: list) -> list:
     """A stretch of time a sentence says ("all year", "year-round", "for months", "all summer",
     "throughout 2025", "the whole of May", "every day in May 2025") must lie within the window of a
@@ -8952,6 +9015,50 @@ _ORDINAL_SPAN = re.compile(
 )
 
 
+#: (#344) a span said by its place in time ("the last span", "the earliest gap", "the middle
+#: span") or by its number after the noun ("span 3", not "span 3 hours")
+_PLACE_SPAN = re.compile(
+    r"\b(last|final|latest|earliest|middle)\s+(?:flagged\s+|contiguous\s+|evidence\s+|listed\s+)?"
+    r"(span|gap)\b",
+    re.I,
+)
+_NUMBER_SPAN = re.compile(
+    r"\b(span|gap)\s+(\d{1,2})(?![\d.,])(?!\s*(?:hours?|hrs?|h\b|minutes?|mins?|days?|%|-))",
+    re.I,
+)
+
+
+def _span_place(vis: str, facts: list) -> tuple:
+    """``(noun, k)``: the span or gap a sentence names by its place, as the cited facts number
+    them ("span 3 of 3, in time order"), or ``("", 0)``."""
+    m = _ORDINAL_SPAN.search(vis)
+    if m is not None:
+        w = m.group(1).lower()
+        return m.group(2).lower(), _ORDINAL_N.get(w) or int(re.sub(r"\D", "", w) or 0)
+    m = _NUMBER_SPAN.search(_CITES.sub(" ", vis))
+    if m is not None:
+        return m.group(1).lower(), int(m.group(2))
+    m = _PLACE_SPAN.search(vis)
+    if m is None:
+        return "", 0
+    noun, w = m.group(2).lower(), m.group(1).lower()
+    totals = {
+        int(n)
+        for fc in facts
+        for n in re.findall(
+            rf"\b{noun}\s+\d+\s+of\s+(\d+)\s+in\s+time\s+order", str(getattr(fc, "hay", "")), re.I
+        )
+    }
+    if len(totals) != 1:
+        return "", 0  # spans not numbered in time order, or numbered in more than one list
+    total = totals.pop()
+    if w == "earliest":
+        return noun, 1
+    if w == "middle":
+        return (noun, (total + 1) // 2) if total % 2 else ("", 0)
+    return noun, total
+
+
 def _date_problems(p: _Parsed, facts: list) -> list:
     """(#342) Figures said of two or more dates in one sentence ("On D1 the span lasted 2.25
     hours, and on D2 3 hours"), when the cited facts carry those dates apart: each figure is
@@ -9017,25 +9124,21 @@ def _bind_units(p: _Parsed, facts: list, vis: str) -> tuple:
     site's fact gives its claims nothing unless it says something of the site ("AHU-2 fails
     leaking_valve" citing the rule run's "1 fault" and AHU-2's ok). A fact about no unit (a
     notice, a rule's parameters) stays."""
-    m = _ORDINAL_SPAN.search(vis)
-    if m is not None:
+    noun, k = _span_place(vis, facts)
+    if noun:
         # (#342) "The third span lasted 3 hours" citing three spans: the figures are the span's
-        # that the fact numbers so ("span 3 of 3")
-        w = m.group(1).lower()
-        k = _ORDINAL_N.get(w) or int(re.sub(r"\D", "", w) or 0)
+        # that the fact numbers so ("span 3 of 3"); (#344) "the last span", "span 3"
         nth = [
             fc
             for fc in facts
-            if re.search(rf"\b{m.group(2)}\s+{k}\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
+            if re.search(rf"\b{noun}\s+{k}\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
         ]
         if nth:
             facts = [
                 fc
                 for fc in facts
                 if fc in nth
-                or not re.search(
-                    rf"\b{m.group(2)}\s+\d+\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I
-                )
+                or not re.search(rf"\b{noun}\s+\d+\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
             ]
     if len(p.dates) == 1 and not p.sets:
         # (#341) "The span on 2025-05-14 lasted 2.25 hours" citing the spans of three days: the
@@ -9258,7 +9361,7 @@ def _plain_problems(vis: str, mine: list, own: list, vocab, num=None) -> tuple:
     why = _claim_problems(p, cl, vocab, vis, _bound_words(vis, kept, vocab))
     why += _respectively_problems(p, mine)
     why += _site_problems(p, cl)
-    why += _span_problems(vis, cl)
+    why += _span_problems(vis, cl) + _saving_period_problems(vis, cl)
     why += _coverage_problems(vis, cl, p)
     why += _input_problems(vis, cl)
     why += _order_problems(vis, cl)
