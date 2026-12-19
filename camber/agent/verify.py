@@ -5075,6 +5075,50 @@ _COND_TALK = re.compile(
 )
 
 
+#: (#344) a verdict said of a named rule: "warns on leaking_valve", "the leaking_valve result is
+#: a warn", "a leaking_valve warn" (``t`` the rule's placeholder, ``v`` the verdict word)
+_RV_WORD = r"faults?|faulted|fail(?:s|ed)?|warns?|warnings?|ok|pass(?:es|ed)?"
+_RULE_VERDICT = (
+    re.compile(
+        rf"(?<!not )(?<!n't )(?<!never )\b(?P<v>{_RV_WORD})\s+(?:on|for|in|under)\s+"
+        rf"(?:(?:its|the|their)\s+)?(?P<t>{_TERM}[a-z]+)\b",
+        re.I,
+    ),
+    re.compile(
+        rf"(?P<t>{_TERM}[a-z]+)\s*(?:'s\s+)?(?:(?:result|finding|check|rule|test|verdict|outcome)"
+        r"\s+)?(?:(?:is|was|comes\s+back|came\s+back|returns|returned|gives|gave)\s+)?"
+        rf"(?:(?:as\s+)?an?\s+)?(?P<v>{_RV_WORD})\b",
+        re.I,
+    ),
+)
+
+
+def _rule_verdict_problems(p: _Parsed, facts: list) -> list:
+    """(#344) A verdict a sentence says of a named rule is that rule's own: some cited fact that
+    names the rule gives it, not only in its "conditional on ... warn" (the sensor comparison's)
+    and not a fact about another thing (a sensor_trust comparison's own warn). Facts that name
+    no such rule leave it to the other checks."""
+    out: list = []
+    seen: set = set()
+    for rx in _RULE_VERDICT:
+        for m in rx.finditer(p.masked or ""):
+            rule = str(p.marks.get(m.group("t"), "")).lower()
+            v = _VERDICT.get(m.group("v").lower())
+            if not rule or v not in ("fault", "warn", "ok") or (rule, v) in seen:
+                continue
+            seen.add((rule, v))
+            named = [fc for fc in facts if rule in fc.claims.rules]
+            if not named:
+                continue
+            # a re-judged finding's earlier severity still names it ("the leaking_valve fault")
+            if not any(v in fc.claims.verdicts - fc.cond for fc in named):
+                out.append(
+                    f"verdict {m.group('v')!r} of {rule}: the cited fact for {rule} gives it "
+                    "another verdict (a sensor comparison's verdict is not the rule's)"
+                )
+    return out
+
+
 class _FactClaims:
     """What one fact exposes to the matcher: the claims of its text plus its structured fields
     (``value`` and ``unit``; ``value`` / ``verdict`` / ``severity`` as a verdict; ``direction``;
@@ -8130,7 +8174,7 @@ def _claim_problems(
             + _set_problems(p, facts, vocab, text, negsets)
             + _set_problems(p, facts, vocab, text, [st for st in p.sets if st.neg and st.pred < 0])
         )
-    why = _name_problems(p, facts, vocab, text)
+    why = _name_problems(p, facts, vocab, text) + _rule_verdict_problems(p, facts)
     # (#342) a verdict only a finding's "conditional on ... warn" gives is the comparison's: it
     # supports no verdict of the finding ("AHU-1 warns on leaking_valve" against its fault)
     talk = bool(_COND_TALK.search(text or _UNMASK.sub(" ", p.masked)))

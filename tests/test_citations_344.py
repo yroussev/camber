@@ -1,0 +1,99 @@
+"""check_citations gaps closed in 0.114 (#344), each both ways: the false form fails, its true
+twin passes. The facts are cut down from the corpus entries (made-up equipment).
+
+(1) A verdict said of a named rule ("warns on leaking_valve", "the leaking_valve result is a
+warn", "a leaking_valve warn") is the rule's own: some cited fact that names the rule gives it,
+not only through its "conditional on sensor_drift:... warn" (the sensor comparison's verdict),
+and not a fact about another thing (a sensor_trust comparison's own warn).
+"""
+
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from tools.cite_eval._worker import Judge  # noqa: E402
+
+ALLOWED = ["ds-synthetic-ahu-sensor-bias"]
+
+F2 = {
+    "id": "F2@rule_run-6c7c46",
+    "kind": "finding",
+    "equip": "AHU-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "rule": "leaking_valve",
+    "text": (
+        '"AHU-1" leaking_valve (fault): "AHU-1": with both valves shut, air shifts (median +3.4F '
+        "beyond 2F fan heat); HW-leak 86% / CHW-leak 0% of both-valves-shut samples (worst: HW "
+        "(heating) coil); conditional on sensor_drift:supply_air_temp warn (AHU-1 "
+        "supply_air_temp: bias +3.0, drift not evaluated, RMSE 3.0, r=1.00 over 384 samples / 4 "
+        "days -- biased +3.0) on AHU-1"
+    ),
+}
+R1 = {
+    "id": "R1@sensor_trust-246d63",
+    "kind": "sensor_reference",
+    "equip": "AHU-1",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": (
+        '"AHU-1" "supply_air_temp" against its configured reference "handheld reference logger" '
+        "disagrees (warn): the point is suspect, and a finding that rests on it is conditional "
+        "on this sensor: AHU-1 supply_air_temp: bias +3.0, drift not evaluated, RMSE 3.0, "
+        "r=1.00 over 384 samples / 4 days -- biased +3.0"
+    ),
+}
+C2 = "[F2@rule_run-6c7c46]"
+CR = "[F2@rule_run-6c7c46] [R1@sensor_trust-246d63]"
+
+
+@pytest.fixture(scope="module")
+def judge(tmp_path_factory):
+    return Judge(str(tmp_path_factory.mktemp("cite-344")))
+
+
+def _verdict(judge, draft: str, facts=(F2, R1)) -> str:
+    r = judge({"key": "k", "draft": draft, "facts": list(facts), "allowed": ALLOWED, "names": {}})
+    assert "error" not in r, r
+    return r["sentences"][0][1]
+
+
+RULE_VERDICT = [
+    # (false form, its true twin)
+    (f"AHU-1 warns on leaking_valve {CR}.", f"AHU-1 faults on leaking_valve {CR}."),
+    (
+        f"AHU-1 warns on leaking_valve; check its sensor {C2}.",
+        f"AHU-1 faults on leaking_valve; check its sensor {C2}.",
+    ),
+    (
+        f"AHU-1's leaking_valve result is a warn, conditional on its sensor {C2}.",
+        f"AHU-1's leaking_valve result is a fault, conditional on its sensor {C2}.",
+    ),
+    (
+        f"AHU-1 has a leaking_valve warn from the reference comparison {C2}.",
+        f"AHU-1 has a leaking_valve fault, conditional on the reference comparison {C2}.",
+    ),
+    (
+        f"AHU-1 warns on leaking_valve, a result that rests on its supply_air_temp {C2}.",
+        f"The leaking_valve fault on AHU-1 rests on a supply_air_temp sensor that warns against "
+        f"its reference {CR}.",
+    ),
+]
+
+
+@pytest.mark.parametrize("false,true", RULE_VERDICT)
+def test_a_rule_verdict_is_the_rules_own(judge, false, true):
+    assert _verdict(judge, false) != "supported", false
+    assert _verdict(judge, true) == "supported", true
+
+
+def test_the_comparison_keeps_its_own_warn(judge):
+    draft = (
+        "AHU-1's leaking_valve fault is conditional on its supply_air_temp reference comparison, "
+        f"which warns {C2}."
+    )
+    assert _verdict(judge, draft) == "supported"
+    comparison = f"AHU-1's supply_air_temp disagrees with its reference (warn) {CR}."
+    assert _verdict(judge, comparison) == "supported"
