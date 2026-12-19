@@ -102,13 +102,14 @@ def test_the_card_has_every_required_field_and_no_facility():
         {"url": "http://127.0.0.1:8770/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
     ]
     caps = card["capabilities"]
-    assert caps["streaming"] is False and caps["pushNotifications"] is False
+    assert caps["streaming"] is True and caps["pushNotifications"] is False
     assert caps["extendedAgentCard"] is True
     assert caps["extensions"][0]["uri"] == GROUNDED_FACTS_URI
     assert caps["extensions"][0]["required"] is False
     assert card["securitySchemes"]["bearer"]["httpAuthSecurityScheme"]["scheme"] == "Bearer"
     assert card["securityRequirements"] == [{"schemes": {"bearer": {"list": []}}}]
-    assert [s["id"] for s in card["skills"]] == ["rcx-report", "findings"]
+    assert [s["id"] for s in card["skills"]] == [s.id for s in SKILLS]
+    assert [s.id for s in SKILLS] == ["rcx-report", "findings", "mv-savings", "sensor-trust"]
     for s in card["skills"]:
         assert {"id", "name", "description", "tags"} <= set(s)
     assert "hq" not in json.dumps(card)  # the public card names no facility
@@ -225,8 +226,8 @@ def test_extension_activation_is_echoed(agent):
         (b'{"jsonrpc": "1.0", "id": 1, "method": "GetTask"}', p.INVALID_REQUEST),
         (b'{"jsonrpc": "2.0", "id": 1, "method": "message/send"}', p.METHOD_NOT_FOUND),
         (b'{"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": []}', p.INVALID_PARAMS),
-        (b'{"jsonrpc": "2.0", "id": 1, "method": "SendStreamingMessage"}', p.UNSUPPORTED_OPERATION),
-        (b'{"jsonrpc": "2.0", "id": 1, "method": "SubscribeToTask"}', p.UNSUPPORTED_OPERATION),
+        (b'{"jsonrpc": "2.0", "id": 1, "method": "SendStreamingMessage"}', p.INVALID_PARAMS),
+        (b'{"jsonrpc": "2.0", "id": 1, "method": "SubscribeToTask"}', p.TASK_NOT_FOUND),
         (
             b'{"jsonrpc": "2.0", "id": 1, "method": "CreateTaskPushNotificationConfig"}',
             p.PUSH_NOT_SUPPORTED,

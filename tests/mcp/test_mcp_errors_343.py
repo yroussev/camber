@@ -319,7 +319,7 @@ def test_a2a_invalid_input_carries_the_notice(store):
 def _past_the_precheck(agent, monkeypatch):
     """The registry refuses every facility while it is damaged, so no task would reach a
     worker; these tests let it through to exercise the pool's own errors."""
-    monkeypatch.setattr(agent, "_precheck", lambda cap, arguments: None)
+    monkeypatch.setattr(agent, "_precheck", lambda cap, arguments, context=None: None)
     return agent
 
 

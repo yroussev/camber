@@ -7,24 +7,35 @@ Routes::
     POST /a2a                           JSON-RPC 2.0, A2A 1.0 (the bearer token always)
 
 Every request passes, in order: the ``Host`` allowlist (DNS rebinding) and the cross-site check
-of :mod:`camber._access` (403), then the bearer token (401 without one, 403 for a wrong one);
-the card on a loopback bind is the one exception to the token. A POST must be
-``application/json`` (415), give its length (411) and be at most :data:`BODY_LIMIT` bytes (413,
-refused before it is read). A JSON-RPC request needs ``A2A-Version: 1.0`` (header or query
+of :mod:`camber._access` (403), then the bearer token (401 without one, 403 for a wrong one):
+the launch's one token, or one peer's of ``--peers`` (0.114), which reads only that peer's
+facilities and tasks. The card on a loopback bind is the one exception to the token. A POST must
+be ``application/json`` (415), give its length (411) and be at most :data:`BODY_LIMIT` bytes
+(413, refused before it is read). A JSON-RPC request needs ``A2A-Version: 1.0`` (header or query
 parameter); none means 0.3, which is ``VersionNotSupportedError``.
+
+``SendStreamingMessage`` and ``SubscribeToTask`` (0.114) answer with a ``text/event-stream``:
+each event's ``data`` is one JSON-RPC response whose result is a ``StreamResponse`` -- the task
+first, then a ``statusUpdate`` when it starts working, and at the end its ``artifactUpdate`` (a
+completed task) and its final ``statusUpdate``, after which the stream closes. A stream that
+drops does not cancel its task; a refusal before the stream starts is a plain JSON-RPC error.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
+import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from .. import _access
 from .._grounding import error_info
+from . import _peers
 from . import _protocol as p
 from ._tasks import Task, TaskStore
 
@@ -38,6 +49,12 @@ BLOCK_GRACE_SECONDS = 30.0
 #: ``ListTasks`` page sizes
 DEFAULT_PAGE = 50
 MAX_PAGE = 100
+#: the most event streams open at once; beyond it a streaming request is refused (poll instead)
+MAX_STREAMS = 32
+#: an idle stream sends an SSE comment this often, so a dropped peer is noticed
+KEEPALIVE_SECONDS = 15.0
+#: how often an open stream looks at its task
+STREAM_POLL_SECONDS = 0.25
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -47,17 +64,14 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+#: the headers of an event stream
+STREAM_HEADERS = {
+    "Content-Type": "text/event-stream",
+    **SECURITY_HEADERS,
+    "X-Accel-Buffering": "no",
+}
 
 _METHODS_UNSUPPORTED = {
-    "SendStreamingMessage": (
-        p.UNSUPPORTED_OPERATION,
-        "streaming is not supported (the card "
-        "says streaming: false); use SendMessage, then GetTask",
-    ),
-    "SubscribeToTask": (
-        p.UNSUPPORTED_OPERATION,
-        "streaming is not supported (the card says streaming: false); poll GetTask",
-    ),
     "CreateTaskPushNotificationConfig": (
         p.PUSH_NOT_SUPPORTED,
         "push notifications are not supported",
@@ -118,6 +132,9 @@ class A2AServer:
     :class:`~camber.a2a.LocalRunner`. ``token`` is the bearer token; ``bind_host`` and ``port``
     decide the Host allowlist and whether the card needs the token (any non-loopback bind).
     ``served`` are the facilities the extended card names (default: the allowlist).
+
+    ``peers`` (0.114), in place of ``token``: the :class:`~camber.a2a._peers.Peer` tokens of
+    ``--peers``, each reading only its own facilities (within the allowlist) and tasks.
     """
 
     def __init__(
@@ -126,28 +143,41 @@ class A2AServer:
         context: Any,
         runner: Any,
         *,
-        token: str,
+        token: str | None = None,
+        peers: Any = None,
         bind_host: str = "127.0.0.1",
         port: int = 0,
         allowed_hosts=(),
         version: str | None = None,
         served: Any = None,
     ):
-        if not token or len(str(token)) < _access.MIN_TOKEN_LEN:
+        if (token is None) == (peers is None):
+            raise ValueError("give the access token or the peers, not both")
+        if peers is None and (not token or len(str(token)) < _access.MIN_TOKEN_LEN):
             raise ValueError(
                 f"the access token must be at least {_access.MIN_TOKEN_LEN} characters"
             )
+        if peers is not None:
+            peers = list(peers)
+            names = [str(peer.name) for peer in peers]
+            if not peers or "" in names or len(set(names)) != len(names):
+                raise ValueError("the peers need distinct, non-empty names")
         if version is None:
             from .. import __version__ as version
         self.registry = registry
         self.context = context
-        self.token = str(token)
+        self.token = None if token is None else str(token)
+        #: the accepted tokens: the one token's peer, or the ``--peers``
+        self.peers: list = [_peers.single(str(token))] if peers is None else peers
+        self.scoped = peers is not None
         self.version = str(version)
         self.bind_host = str(bind_host)
         self.loopback = _access.is_loopback(bind_host)
         self.hosts = _access.HostAllowlist(bind_host, int(port), allowed_hosts)
         self.served = sorted(served if served is not None else context.allowed_facilities)
         self.tasks = TaskStore(runner, self.version, notices=self._notices)
+        self._stream_lock = threading.Lock()
+        self.open_streams = 0
         for skill in p.SKILLS:
             registry.get(skill.capability)  # a registry without the capability: fail at start
 
@@ -165,8 +195,9 @@ class A2AServer:
         if crossed is not None:
             return self._http(403, {"error": f"cross-site request refused ({crossed[0]})"})
         card = path == p.CARD_PATH
+        peer = None
         if not (card and self.loopback and method in ("GET", "HEAD")):
-            refused = self._auth(h)
+            peer, refused = self._auth(h)
             if refused is not None:
                 return refused
         if card:
@@ -183,20 +214,26 @@ class A2AServer:
         version = (h.get(p.VERSION_HEADER.lower()) or "").strip()
         if not version:
             version = ((query.get(p.VERSION_HEADER) or [""])[-1]).strip()
-        reply = self.rpc(body, version or p.DEFAULT_VERSION)
+        reply = self.rpc(body, version or p.DEFAULT_VERSION, peer=peer)
         extra = {}
         wanted = [e.strip() for e in h.get(p.EXTENSIONS_HEADER.lower(), "").split(",")]
         if p.GROUNDED_FACTS_URI in wanted:
             extra[p.EXTENSIONS_HEADER] = p.GROUNDED_FACTS_URI
+        if isinstance(reply, _Stream):
+            return 200, {**STREAM_HEADERS, **extra}, reply
         return self._http(200, reply, extra=extra)
 
-    def _auth(self, h: dict):
+    def _auth(self, h: dict) -> tuple:
+        """``(peer, None)`` for a valid bearer token, else ``(None, the refusal)``."""
         bearer = _access.bearer_token(h.get("authorization"))
         if bearer is None:
-            return self._http(401, {"error": "this agent needs its bearer token"}, challenge=True)
-        if not _access.same_secret(bearer, self.token):
-            return self._http(403, {"error": "that token is not valid for this run"})
-        return None
+            return None, self._http(
+                401, {"error": "this agent needs its bearer token"}, challenge=True
+            )
+        peer = _peers.match(self.peers, bearer)
+        if peer is None:
+            return None, self._http(403, {"error": "that token is not valid for this run"})
+        return peer, None
 
     @staticmethod
     def _http(status: int, body: Any, *, allow=None, challenge=False, cache=None, extra=None):
@@ -211,8 +248,15 @@ class A2AServer:
         hdrs.update(extra or {})
         return status, hdrs, data
 
-    def card(self, host: str | None = None, *, extended: bool = False) -> dict:
-        """The agent card; its interface URL uses the request's (allowed) ``Host``."""
+    def facilities_of(self, peer: Any = None) -> list:
+        """The facilities ``peer`` may read and is served (all served ones for ``None`` or the
+        single token)."""
+        own = getattr(peer, "facilities", None)
+        return [f for f in self.served if own is None or f in own]
+
+    def card(self, host: str | None = None, *, extended: bool = False, peer: Any = None) -> dict:
+        """The agent card; its interface URL uses the request's (allowed) ``Host``. The extended
+        card names the facilities of ``peer``."""
         if host:
             base = f"http://{host}"
         else:
@@ -223,13 +267,18 @@ class A2AServer:
             )
             base = f"http://{name}:{self.hosts.port}"
         return p.agent_card(
-            base + p.RPC_PATH, self.version, facilities=self.served, extended=extended
+            base + p.RPC_PATH, self.version, facilities=self.facilities_of(peer), extended=extended
         )
 
     # ------------------------------------------------------------------ JSON-RPC
 
-    def rpc(self, body: bytes, version: str = p.PROTOCOL_VERSION) -> dict:
-        """The JSON-RPC response to one request body."""
+    def rpc(self, body: bytes, version: str = p.PROTOCOL_VERSION, *, peer: Any = None) -> Any:
+        """The JSON-RPC response to one request body, or for a streaming method the event
+        stream (an iterator of bytes). ``peer``: who sent it (default: the single token's)."""
+        if peer is None:
+            if self.scoped:
+                raise ValueError("a server with peers needs the peer of each request")
+            peer = self.peers[0]
         try:
             msg = _decode(body)
         except (UnicodeDecodeError, ValueError):
@@ -261,59 +310,116 @@ class A2AServer:
         if params is None:
             params = {}
         try:
-            result = self._dispatch(method, params)
+            result = self._dispatch(method, params, peer, id_)
         except p.RpcError as e:
             return _error(id_, e.code, e.message, e.data)
         except Exception:  # noqa: BLE001 - a bug here must not end the server
             log.exception("internal error answering %s", method[:40])
             return _error(id_, p.INTERNAL_ERROR, "Internal error")
+        if isinstance(result, _Stream):
+            return result
         return {"jsonrpc": "2.0", "id": id_, "result": result}
 
-    def _dispatch(self, method: str, params: Any) -> Any:
+    def _dispatch(self, method: str, params: Any, peer: Any, id_: Any) -> Any:
         if method in _METHODS_UNSUPPORTED:
             code, why = _METHODS_UNSUPPORTED[method]
             raise p.RpcError(code, why)
-        handler = {
+        streams: dict[str, Callable[[dict, Any, Any], _Stream]] = {
+            "SendStreamingMessage": self._send_streaming,
+            "SubscribeToTask": self._subscribe,
+        }
+        plain: dict[str, Callable[[dict, Any], dict]] = {
             "SendMessage": self._send,
             "GetTask": self._get_task,
             "CancelTask": self._cancel_task,
             "ListTasks": self._list_tasks,
             "GetExtendedAgentCard": self._extended_card,
-        }.get(method)
-        if handler is None:
+        }
+        if method not in streams and method not in plain:
             raise p.RpcError(p.METHOD_NOT_FOUND, "Method not found")
         if not isinstance(params, dict):
             raise p.RpcError(p.INVALID_PARAMS, "Invalid params: params must be an object")
-        return handler(params)
+        if method in streams:
+            return streams[method](params, peer, id_)
+        return plain[method](params, peer)
 
-    def _extended_card(self, params: dict) -> dict:
+    def _extended_card(self, params: dict, peer: Any) -> dict:
         p._check_keys(params, frozenset({"tenant"}), "params")
         p.check_tenant(params)
-        return self.card(extended=True)
+        return self.card(extended=True, peer=peer)
 
-    def _send(self, params: dict) -> dict:
+    @staticmethod
+    def _owner(peer: Any) -> str:
+        return str(getattr(peer, "name", "") or "")
+
+    def _begin(self, params: dict, peer: Any) -> tuple:
+        """Check a ``SendMessage`` (or its streaming form) and start its task, or reject it:
+        ``(the task, the request)``."""
         req = p.parse_send(params)
+        owner = self._owner(peer)
         if req.task_id is not None:
-            self.tasks.get(req.task_id)  # TaskNotFoundError for an unknown one
+            self.tasks.get(req.task_id, owner)  # TaskNotFoundError for an unknown one
             raise p.RpcError(
                 p.UNSUPPORTED_OPERATION,
                 "the tasks of this agent take no follow-up messages; send a new message "
                 "without taskId",
             )
         cap = self.registry.get(req.skill.capability)
-        task = Task(req.skill, req.arguments, req.message, req.context_id or p.new_id())
-        refused = self._precheck(cap, req.arguments)
+        ctx = self._context(peer)
+        task = Task(req.skill, req.arguments, req.message, req.context_id or p.new_id(), owner)
+        refused = self._precheck(cap, req.arguments, ctx)
         if refused is not None:
             self.tasks.reject(task, refused)
         else:
-            self.tasks.start(task, self._context())
-            if not req.return_immediately:
-                caps = getattr(self.context, "caps", None)
-                cap_s = float(getattr(caps, "max_seconds", 120.0))
-                task.done.wait(cap_s + BLOCK_GRACE_SECONDS)
+            self.tasks.start(task, ctx)
+        return task, req
+
+    def _wait_seconds(self) -> float:
+        caps = getattr(self.context, "caps", None)
+        return float(getattr(caps, "max_seconds", 120.0)) + BLOCK_GRACE_SECONDS
+
+    def _send(self, params: dict, peer: Any) -> dict:
+        task, req = self._begin(params, peer)
+        if not req.return_immediately:
+            task.done.wait(self._wait_seconds())
         return {"task": self.tasks.snapshot(task, history_length=req.history_length)}
 
-    def _precheck(self, cap: Any, arguments: dict) -> dict | None:
+    def _open_stream(self) -> None:
+        with self._stream_lock:
+            if self.open_streams >= MAX_STREAMS:
+                raise p.RpcError(
+                    p.UNSUPPORTED_OPERATION,
+                    f"{MAX_STREAMS} streams are open already; use SendMessage with "
+                    "returnImmediately, then poll GetTask",
+                )
+            self.open_streams += 1
+
+    def _close_stream(self) -> None:
+        with self._stream_lock:
+            self.open_streams -= 1
+
+    def _send_streaming(self, params: dict, peer: Any, id_: Any) -> _Stream:
+        self._open_stream()
+        try:
+            task, req = self._begin(params, peer)
+        except BaseException:
+            self._close_stream()
+            raise
+        return _Stream(self, task, id_, req.history_length)
+
+    def _subscribe(self, params: dict, peer: Any, id_: Any) -> _Stream:
+        p._check_keys(params, frozenset({"tenant", "id"}), "params")
+        p.check_tenant(params)
+        task = self.tasks.get(params.get("id"), self._owner(peer))
+        if self.tasks.snapshot(task)["status"]["state"] in p.TERMINAL_STATES:
+            raise p.RpcError(
+                p.UNSUPPORTED_OPERATION,
+                "the task has finished: nothing more will be sent; GetTask returns it",
+            )
+        self._open_stream()
+        return _Stream(self, task, id_, None)
+
+    def _precheck(self, cap: Any, arguments: dict, context: Any = None) -> dict | None:
         """The input schema and the facility policy, before a worker is used: an error (the task
         is rejected, with the notices that apply, #343) or ``None``. Invalid input is
         ``invalid_params`` with the validator's ``errors``, as a ``camber mcp`` tool error; the
@@ -321,6 +427,7 @@ class A2AServer:
         cannot."""
         from ..capabilities._schema import validate
 
+        context = self.context if context is None else context
         errors = validate(arguments, cap.input_schema)
         if errors:
             message = ("the skill input: " + "; ".join(errors[:3]))[:600]
@@ -328,16 +435,14 @@ class A2AServer:
         try:
             from ..capabilities._policy import check_arguments
 
-            check_arguments(self.context, arguments)
+            check_arguments(context, arguments)
         except Exception as exc:  # noqa: BLE001 - only a refusal decides here
             code = getattr(exc, "code", None)
             if code in ("not_allowed", "refused_licence"):
                 from ..capabilities._policy import known_roots, redact
                 from ..capabilities._sanitize import one_line
 
-                message = redact(
-                    one_line(str(getattr(exc, "message", ""))), *known_roots(self.context)
-                )
+                message = redact(one_line(str(getattr(exc, "message", ""))), *known_roots(context))
                 return error_info(code, message, getattr(exc, "data", None))
         return None
 
@@ -352,28 +457,34 @@ class A2AServer:
             return []
         return _error_notices(self.context, known_roots(self.context))
 
-    def _context(self) -> Any:
-        import dataclasses
-
+    def _context(self, peer: Any = None) -> Any:
+        """The call context of a task of ``peer``: the launch's, labelled ``a2a`` (``a2a:<name>``
+        for a peer of ``--peers``), its allowlist narrowed to the peer's facilities."""
         ctx = self.context
-        if dataclasses.is_dataclass(ctx) and not isinstance(ctx, type):
-            return dataclasses.replace(ctx, caller="a2a")
-        return ctx
+        if not (dataclasses.is_dataclass(ctx) and not isinstance(ctx, type)):
+            return ctx
+        name = self._owner(peer)
+        own = getattr(peer, "facilities", None)
+        changes: dict = {"caller": f"a2a:{name}" if name else "a2a"}
+        if own is not None:
+            launch = frozenset(getattr(ctx, "allowed_facilities", ()))
+            changes["allowed_facilities"] = launch & frozenset(own)
+        return dataclasses.replace(ctx, **changes)
 
-    def _get_task(self, params: dict) -> dict:
+    def _get_task(self, params: dict, peer: Any) -> dict:
         p._check_keys(params, frozenset({"tenant", "id", "historyLength"}), "params")
         p.check_tenant(params)
-        task = self.tasks.get(params.get("id"))
+        task = self.tasks.get(params.get("id"), self._owner(peer))
         return self.tasks.snapshot(task, history_length=p.history_length(params))
 
-    def _cancel_task(self, params: dict) -> dict:
+    def _cancel_task(self, params: dict, peer: Any) -> dict:
         p._check_keys(params, frozenset({"tenant", "id", "metadata"}), "params")
         p.check_tenant(params)
-        task = self.tasks.get(params.get("id"))
+        task = self.tasks.get(params.get("id"), self._owner(peer))
         self.tasks.cancel(task)
         return self.tasks.snapshot(task)
 
-    def _list_tasks(self, params: dict) -> dict:
+    def _list_tasks(self, params: dict, peer: Any) -> dict:
         keys = {
             "tenant",
             "contextId",
@@ -416,7 +527,7 @@ class A2AServer:
             raise p.RpcError(p.INVALID_PARAMS, "Invalid params: includeArtifacts: a boolean")
         hist = p.history_length(params)
         rows = []
-        for task in reversed(self.tasks.all()):  # the newest first
+        for task in reversed(self.tasks.all(self._owner(peer))):  # the newest first
             snap = self.tasks.snapshot(task, history_length=hist, artifacts=with_artifacts)
             if context_id not in (None, "") and snap["contextId"] != context_id:
                 continue
@@ -433,6 +544,91 @@ class A2AServer:
             "pageSize": size,
             "totalSize": len(rows),
         }
+
+
+# --------------------------------------------------------------------------- event streams
+
+
+class _Stream:
+    """The event stream of one task (``SendStreamingMessage`` / ``SubscribeToTask``): an
+    iterator of SSE event bytes. The task first, a ``statusUpdate`` at each change of state, and
+    at the end the artifact (a completed task) and the final status, then it stops. Closing it
+    early (the peer went away) leaves the task running. Ends without a final event after the
+    call's time cap plus :data:`BLOCK_GRACE_SECONDS` (the peer can subscribe again)."""
+
+    def __init__(self, agent: A2AServer, task: Task, id_: Any, history_length: int | None):
+        self.agent, self.task, self.id = agent, task, id_
+        self.history_length = history_length
+        self._events = self._run()
+        self._closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> bytes:
+        return next(self._events)
+
+    def close(self) -> None:
+        """End the stream; its slot is freed even if no event was sent (a generator closed before
+        it starts runs no ``finally``)."""
+        self._events.close()
+        self._release()
+
+    def _release(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self.agent._close_stream()
+
+    def _event(self, result: dict) -> bytes:
+        msg = {"jsonrpc": "2.0", "id": self.id, "result": result}
+        return b"data: " + json.dumps(msg, ensure_ascii=False, allow_nan=False).encode() + b"\n\n"
+
+    def _status(self, snap: dict) -> bytes:
+        update = {
+            "taskId": snap["id"],
+            "contextId": snap["contextId"],
+            "status": snap["status"],
+            "metadata": snap.get("metadata", {}),
+        }
+        return self._event({"statusUpdate": update})
+
+    def _run(self):
+        agent, task = self.agent, self.task
+        try:
+            snap = agent.tasks.snapshot(task, history_length=self.history_length)
+            yield self._event({"task": snap})
+            state = snap["status"]["state"]
+            if state in p.TERMINAL_STATES:
+                return
+            end = time.monotonic() + agent._wait_seconds()
+            beat = time.monotonic()
+            while True:
+                task.done.wait(STREAM_POLL_SECONDS)
+                snap = agent.tasks.snapshot(task, history_length=0)
+                now_state = snap["status"]["state"]
+                if now_state in p.TERMINAL_STATES:
+                    for art in snap.get("artifacts", []):
+                        update = {
+                            "taskId": snap["id"],
+                            "contextId": snap["contextId"],
+                            "artifact": art,
+                            "lastChunk": True,
+                        }
+                        yield self._event({"artifactUpdate": update})
+                    yield self._status(snap)
+                    return
+                if now_state != state:
+                    state = now_state
+                    beat = time.monotonic()
+                    yield self._status(snap)
+                elif time.monotonic() - beat >= KEEPALIVE_SECONDS:
+                    beat = time.monotonic()
+                    yield b": keep-alive\n\n"
+                if time.monotonic() > end:
+                    log.info("task %s: its stream ended at the time cap", task.id)
+                    return
+        finally:
+            self._release()
 
 
 # --------------------------------------------------------------------------- the stdlib server
@@ -462,6 +658,9 @@ class A2AHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - last resort; handle answers its own errors
             log.exception("internal error answering a request")
             status, hdrs, data = agent._http(500, {"error": "internal error"})
+        if isinstance(data, _Stream):
+            self._stream(status, hdrs, data)
+            return
         self._send(status, hdrs, data, method)
         if status >= 400:
             log.info("%s refused with %d in %.2fs", method, status, time.monotonic() - t0)
@@ -476,6 +675,24 @@ class A2AHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             return 413, f"the body is over {BODY_LIMIT} bytes"
         return None
+
+    def _stream(self, status: int, hdrs: dict, events: _Stream) -> None:
+        """Write an event stream until it ends or the peer goes away (its task keeps running);
+        the connection closes after it."""
+        self.close_connection = True
+        try:
+            self.send_response(status)
+            for k, v in hdrs.items():
+                self.send_header(k, v)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            for chunk in events:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except OSError:  # the peer went away: only the stream ends
+            log.info("task %s: its stream was closed by the peer", events.task.id)
+        finally:
+            events.close()
 
     def _send(self, status: int, hdrs: dict, data: bytes, method: str) -> None:
         self.send_response(status)

@@ -70,6 +70,10 @@ paraphrases a summary keeps the guarantee only if it keeps the citations.
 
 ## Activation
 
+In an event stream (`SendStreamingMessage`, `SubscribeToTask`, 0.114) the same parts arrive in
+the stream's last events: a completed task's artifact in its `artifactUpdate`, a failed,
+rejected or cancelled task's status message in its final `statusUpdate`.
+
 A peer may list this URI in the `A2A-Extensions` request header; the server then repeats it in
 the `A2A-Extensions` response header. The parts are sent either way: a peer that does not know
 the extension still gets ordinary text and data parts.

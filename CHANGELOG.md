@@ -40,6 +40,16 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   df is smallest: 6 df read t(10), 1.812, for 1.943), and nothing else moves.
 
 ### Added
+- **`camber a2a` streams, per-peer tokens and two more skills (#280 phase 2, provisional).**
+  `SendStreamingMessage` and `SubscribeToTask` answer with an SSE event stream: the task, a
+  `statusUpdate` when it starts working, and at the end its artifact (`artifactUpdate`) and its
+  final `statusUpdate`, after which the stream closes; a dropped stream leaves its task running,
+  and an idle one sends a keep-alive comment every 15 s (at most 32 open at once). The card now
+  says `streaming: true`. `--peers FILE` gives each peer agent its own bearer token (as its
+  SHA-256, or an environment variable) and its own facilities within `--allow`: a peer sees and
+  cancels only its own tasks, and its extended card names only its facilities. New skills
+  `mv-savings` (capability `mv_summary`) and `sensor-trust` (`sensor_trust`). Without `--peers`
+  the one-token launch is unchanged. See docs/A2A.md.
 - **`band="drift"` for hourly savings (#346, opt-in, provisional).** On real meters a year ahead,
   every G14 band under-covers: on BDG2 the 90 % band covered a zero saving about 20 % of the time
   for either hourly model, because the error is mostly a change of level that hourly noise does not

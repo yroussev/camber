@@ -411,6 +411,7 @@ def _cmd_a2a(args) -> int:  # pragma: no cover - blocking server loop (run in a 
         allowed_hosts=args.allow_host,
         max_concurrent=args.max_concurrent,
         max_queued=args.max_queued,
+        peers=args.peers,
     )
 
 
@@ -3426,7 +3427,7 @@ def _build_parser() -> argparse.ArgumentParser:
         usage="%(prog)s --store PATH (--allow FACILITY [--allow FACILITY ...] | "
         "--allow-all-active)\n"
         "       [--config PATH ...] [--min-trust 0.5] [--host 127.0.0.1] [--port 8770]\n"
-        "       [--allow-host NAME ...] [--max-concurrent 2] [--max-queued 8]",
+        "       [--allow-host NAME ...] [--max-concurrent 2] [--max-queued 8] [--peers FILE]",
     )
     _one_line_errors(pa2a)
     pa2a.add_argument(
@@ -3490,6 +3491,12 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="tasks that may wait for a free worker, 0-1024; beyond that a task is rejected as "
         "busy (default 8)",
+    )
+    pa2a.add_argument(
+        "--peers",
+        metavar="FILE",
+        help="JSON file of peers, each with its own bearer token (token_sha256 or token_env) "
+        "and facilities within --allow; replaces the one token (docs/A2A.md)",
     )
     pa2a.set_defaults(func=_cmd_a2a, _parser_error=pa2a.error)
 

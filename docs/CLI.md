@@ -754,16 +754,17 @@ See [MCP.md](MCP.md) for client setup and the protocol details.
 ```
 camber a2a --store PATH (--allow FACILITY [--allow FACILITY ...] | --allow-all-active)
            [--config PATH ...] [--min-trust 0.5] [--host 127.0.0.1] [--port 8770]
-           [--allow-host NAME ...] [--max-concurrent 2] [--max-queued 8]
+           [--allow-host NAME ...] [--max-concurrent 2] [--max-queued 8] [--peers FILE]
 ```
 
-An [Agent2Agent](A2A.md) server over HTTP, for other AI agents: the skills `rcx-report` and
-`findings` as A2A tasks. `--store`, `--allow` / `--allow-all-active`, `--config`, `--min-trust`,
+An [Agent2Agent](A2A.md) server over HTTP, for other AI agents: the skills `rcx-report`,
+`findings`, `mv-savings` and `sensor-trust` (0.114) as A2A tasks, with event streams (0.114). `--store`, `--allow` / `--allow-all-active`, `--config`, `--min-trust`,
 `--max-concurrent` and `--max-queued` are as for `camber mcp` above. `--host` and `--port` set
 the bind (default `127.0.0.1:8770`; a wildcard bind needs `--allow-host`). Every request needs
 the bearer token (`$CAMBER_A2A_TOKEN`, else a per-run token saved in the launch file
-`a2a-<port>.url`); the agent card needs none on a loopback bind. Every launch mistake exits 2 with
-one line on stderr. See [A2A.md](A2A.md).
+`a2a-<port>.url`); the agent card needs none on a loopback bind. `--peers FILE` (0.114) replaces
+that token with one per peer agent, each reading only its own facilities within `--allow`. Every
+launch mistake exits 2 with one line on stderr. See [A2A.md](A2A.md).
 
 ## Store and cache locks
 

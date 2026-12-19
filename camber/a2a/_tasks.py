@@ -66,8 +66,13 @@ def _json_safe(value: Any) -> Any:
 class Task:
     """One task. Its fields change under :attr:`TaskStore.lock` only."""
 
-    def __init__(self, skill: p.Skill, arguments: dict, message: dict, context_id: str):
+    def __init__(
+        self, skill: p.Skill, arguments: dict, message: dict, context_id: str, owner: str = ""
+    ):
         self.id = p.new_id()
+        #: the peer that sent it (``""``: the single token of a launch without ``--peers``); a
+        #: peer sees only its own tasks
+        self.owner = str(owner)
         self.context_id = context_id
         self.skill = skill
         self.arguments = arguments
@@ -195,10 +200,12 @@ class TaskStore:
 
     # ------------------------------------------------------------------ lookups
 
-    def get(self, task_id: Any) -> Task:
+    def get(self, task_id: Any, owner: str | None = None) -> Task:
+        """The task ``task_id``; ``TaskNotFoundError`` for an unknown one, or one of another
+        peer than ``owner`` (``None``: any)."""
         with self.lock:
             task = self._tasks.get(task_id) if isinstance(task_id, str) else None
-        if task is None:
+        if task is None or (owner is not None and task.owner != owner):
             raise p.RpcError(p.TASK_NOT_FOUND, "Task not found")
         return task
 
@@ -206,9 +213,10 @@ class TaskStore:
         with self.lock:
             return task.to_dict(**kw)
 
-    def all(self) -> list:
+    def all(self, owner: str | None = None) -> list:
+        """The tasks, oldest first: those of ``owner`` only, unless it is ``None``."""
         with self.lock:
-            return list(self._tasks.values())
+            return [t for t in self._tasks.values() if owner is None or t.owner == owner]
 
     # ------------------------------------------------------------------ changes
 

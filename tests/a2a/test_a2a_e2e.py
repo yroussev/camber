@@ -27,7 +27,7 @@ sys.path.insert(0, TESTS)
 import _rcx_fixture as fx
 import pytest
 
-from camber.a2a import GROUNDED_FACTS_URI, launch
+from camber.a2a import GROUNDED_FACTS_URI, SKILLS, launch
 from camber.a2a import _launch as launch_mod
 from camber.mcp._launch import LaunchError
 
@@ -156,7 +156,8 @@ def test_the_card_over_http_without_a_token(server):
     assert status == 200
     assert card["supportedInterfaces"][0]["url"] == server.base + "/a2a"
     assert card["capabilities"]["extensions"][0]["uri"] == GROUNDED_FACTS_URI
-    assert [s["id"] for s in card["skills"]] == ["rcx-report", "findings"]
+    assert [s["id"] for s in card["skills"]] == [s.id for s in SKILLS]
+    assert [s.id for s in SKILLS] == ["rcx-report", "findings", "mv-savings", "sensor-trust"]
     assert headers["Cache-Control"] == "no-cache"
 
 
@@ -265,6 +266,120 @@ def test_the_official_sdk_client_round_trip(server):
     assert card.skills[0].examples
 
 
+def _stream(server, method, params, *, token=TOKEN):
+    """The JSON-RPC responses of an event stream, read over plain HTTP."""
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {token}",
+        "A2A-Version": "1.0",
+        "Accept": "text/event-stream",
+    }
+    body = json.dumps({"jsonrpc": "2.0", "id": 9, "method": method, "params": params}).encode()
+    req = urllib.request.Request(server.base + "/a2a", data=body, method="POST", headers=headers)
+    events = []
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        assert resp.headers["Content-Type"] == "text/event-stream"
+        for raw in resp:
+            line = raw.decode().rstrip("\n")
+            if line.startswith("data: "):
+                events.append(json.loads(line[len("data: ") :]))
+    return events
+
+
+def test_a_streamed_rcx_report_over_http(server):
+    msg = {
+        "messageId": "m-s",
+        "role": "ROLE_USER",
+        "parts": [{"data": {"skill": "rcx-report", "input": {"facility_id": fx.FID}}}],
+    }
+    events = _stream(server, "SendStreamingMessage", {"message": msg})
+    kinds = [next(iter(e["result"])) for e in events]
+    assert kinds[0] == "task" and kinds[-2:] == ["artifactUpdate", "statusUpdate"]
+    assert all(e["id"] == 9 for e in events)
+    final = events[-1]["result"]["statusUpdate"]
+    assert final["status"]["state"] == "TASK_STATE_COMPLETED"
+    art = events[-2]["result"]["artifactUpdate"]["artifact"]
+    assert _parts(art)["grounded-facts"]["data"]["facts"]
+
+
+def test_the_official_sdk_client_streams(server):
+    pytest.importorskip("a2a.client")
+    import asyncio
+
+    import httpx
+    from a2a.client import ClientConfig, ClientFactory
+    from a2a.types import Message, Part, Role, SendMessageRequest, TaskState
+    from google.protobuf import json_format, struct_pb2
+
+    async def run():
+        http = httpx.AsyncClient(headers={"Authorization": f"Bearer {TOKEN}"}, timeout=120)
+        config = ClientConfig(streaming=True, httpx_client=http)
+        client = await ClientFactory(config).create_from_url(server.base)
+        value = struct_pb2.Value()
+        json_format.ParseDict({"skill": "findings", "input": {"facility_id": fx.FID}}, value)
+        msg = Message(message_id="sdk-s", role=Role.ROLE_USER, parts=[Part(data=value)])
+        events = [ev async for ev in client.send_message(SendMessageRequest(message=msg))]
+        await client.close()
+        await http.aclose()
+        return events
+
+    events = asyncio.run(run())
+    assert events[0].HasField("task")
+    last = events[-1]
+    assert last.HasField("status_update")
+    assert last.status_update.status.state == TaskState.TASK_STATE_COMPLETED
+    arts = [e.artifact_update.artifact for e in events if e.HasField("artifact_update")]
+    roles = [pt.metadata["camber/part"] for pt in arts[0].parts]
+    assert roles == ["summary", "result", "grounded-facts"]
+
+
+def test_a_launch_with_peers(site, tmp_path):
+    peers = tmp_path / "peers.json"
+    a_token, b_token = "peer-a-token-0123456789", "peer-b-token-0123456789"
+    digest = hashlib.sha256(a_token.encode()).hexdigest()
+    peers.write_text(
+        json.dumps(
+            {
+                "peers": [
+                    {"name": "a", "token_sha256": digest, "allow": [fx.FID]},
+                    {"name": "b", "token_env": "PEER_B_TOKEN", "allow": ["annex"]},
+                ]
+            }
+        )
+    )
+    srv = Server(
+        ["--store", site["store"], "--allow", fx.FID, "--allow", "annex", "--peers", str(peers)],
+        {"PEER_B_TOKEN": b_token},
+    )
+    try:
+        assert any("--peers file only (a, b)" in line for line in srv.lines)
+        assert not list(tmp_path.glob("a2a-*.url"))
+        assert _rpc(srv, "ListTasks", {}, token=TOKEN)[0] == 403
+        ok = _send_as(srv, a_token, fx.FID)
+        assert ok["status"]["state"] == "TASK_STATE_COMPLETED"
+        no = _send_as(srv, b_token, fx.FID)
+        assert no["status"]["state"] == "TASK_STATE_REJECTED"
+        _, _, got = _rpc(srv, "GetTask", {"id": ok["id"]}, token=b_token)
+        assert got["error"]["code"] == -32001
+        _, _, card = _rpc(srv, "GetExtendedAgentCard", {}, token=b_token)
+        assert fx.FID not in json.dumps(card["result"])
+    finally:
+        rc, _, err = srv.stop()
+    assert rc == 128 + signal.SIGTERM, err
+    assert "peer a: 1 facility" in err and b_token not in err and a_token not in err
+
+
+def _send_as(server, token, fid):
+    msg = {
+        "messageId": "m-p",
+        "role": "ROLE_USER",
+        "parts": [{"data": {"skill": "findings", "input": {"facility_id": fid}}}],
+    }
+    status, _, resp = _rpc(server, "SendMessage", {"message": msg}, token=token)
+    assert status == 200
+    return resp["result"]["task"]
+
+
 # --------------------------------------------------------------------------- launch mistakes
 
 
@@ -290,6 +405,12 @@ def _cli(args, env_extra=None):
         (["--store", "{root}/nope", "--allow", "x"], None, "not a ParquetStore"),
         (["--store", "{store}", "--allow", "x", "--host", "0.0.0.0"], None, "--allow-host"),
         (["--store", "{store}", "--allow", "x"], {"CAMBER_A2A_TOKEN": "short"}, "16"),
+        (["--store", "{store}", "--allow", fx.FID, "--peers", "{root}/none.json"], None, "--peers"),
+        (
+            ["--store", "{store}", "--allow", fx.FID, "--peers", "{root}/none.json"],
+            {"CAMBER_A2A_TOKEN": "a-token-of-16-or-more"},
+            "unset CAMBER_A2A_TOKEN",
+        ),
     ],
 )
 def test_every_launch_mistake_exits_2(site, args, env, words):

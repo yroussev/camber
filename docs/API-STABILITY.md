@@ -1062,7 +1062,8 @@ notices, and declared in every `outputSchema`. **Behaviour change:** `camber mcp
   `agent_card`, `Skill`, `SKILLS` and the constants `PROTOCOL_VERSION`, `SUPPORTED_VERSIONS`,
   `CARD_PATH`, `RPC_PATH`, `GROUNDED_FACTS_URI`, `BODY_LIMIT`, `MAX_TASKS`, `DEFAULT_PORT` and
   `TOKEN_ENV`; the `camber a2a` options `--store`, `--allow`, `--allow-all-active`, `--config`,
-  `--min-trust`, `--host`, `--port`, `--allow-host`, `--max-concurrent` and `--max-queued`; the
+  `--min-trust`, `--host`, `--port`, `--allow-host`, `--max-concurrent` and `--max-queued`
+  (and `--peers`, 0.114); the
   environment variable `CAMBER_A2A_TOKEN`; the `a2a` extra (empty). The skill ids
   (`rcx-report`, `findings`) and their inputs, the card's contents, the part markers
   (`camber/part`: `summary`, `result`, `grounded-facts`), the artifact and task metadata keys
@@ -1076,6 +1077,17 @@ notices, and declared in every `outputSchema`. **Behaviour change:** `camber mcp
   `NOTICE:` lines, on every error path; an `Internal error` or a tools/call `Invalid params`
   refusal may gain `error.data` (`{"camber/banners": [...]}`). An error result carries no
   `structuredContent` (clients would check it against the tool's output schema).
+  **Added in 0.114 (#280 phase 2), provisional:** the methods `SendStreamingMessage` and
+  `SubscribeToTask` (an SSE event stream of `StreamResponse` results; the card's
+  `capabilities.streaming` is now `true`) and the constants `MAX_STREAMS`,
+  `KEEPALIVE_SECONDS` and `STREAM_POLL_SECONDS` of `camber.a2a._server`; the skills
+  `mv-savings` (`mv_summary`) and `sensor-trust` (`sensor_trust`); the option `--peers FILE`
+  (its JSON shape: `name`, `token_sha256` or `token_env`, `allow`), the `A2AServer` keyword
+  `peers=` in place of `token=`, `A2AServer.facilities_of`, and the module
+  `camber.a2a._peers` (`Peer`, `load`, `match`, `token_digest`). **Changed in 0.114:** the two
+  streaming methods no longer answer `UnsupportedOperationError`; with `--peers` a task's call
+  context is labelled `a2a:<name>` and its allowlist is the peer's; another peer's task id is
+  `TaskNotFoundError`.
 
 ### The read API server: `camber.api.server`
 

@@ -1,6 +1,7 @@
-"""A real ``camber.capabilities.Registry`` whose ``rule_run`` and ``rcx_report`` are tiny stand-ins,
-for the in-process tests of ``camber a2a`` (#280): each ``mode`` exercises one path of the
-adapter (a result, a notice, a capability error, an exception, a slow call)."""
+"""A real ``camber.capabilities.Registry`` whose ``rule_run``, ``rcx_report``, ``mv_summary`` and
+``sensor_trust`` are tiny stand-ins, for the in-process tests of ``camber a2a`` (#280): each
+``mode`` exercises one path of the adapter (a result, a notice, a capability error, an
+exception, a slow call)."""
 
 from __future__ import annotations
 
@@ -55,7 +56,7 @@ def _handler(name):
 
 def default_registry() -> Registry:
     reg = Registry()
-    for name in ("rule_run", "rcx_report"):
+    for name in ("rule_run", "rcx_report", "mv_summary", "sensor_trust"):
         reg.register(
             Capability(
                 name=name,
