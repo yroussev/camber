@@ -65,6 +65,23 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   `examples/bdg2/hourly_baselines.py` reports the out-of-sample CV(RMSE) and both bands' coverage
   and width on 450 meters.
 
+### Fixed
+- **`check_citations` closes 93 of its corpus's 241 known gaps (#344).** False sentences it kept:
+  a rule's verdict ("warns on leaking_valve") with no cited fact giving that rule that verdict; a
+  site said by "within", "at the site level" or "site-wide" on one unit's fact; full coverage
+  ("end to end", "throughout") of the site on a unit's fact; month ranges, "from early March"
+  and recency ("this year", "lately", "since commissioning") outside the cited window; a saving
+  dated by its baseline year; the "last" or "middle" span; off hours on occupied-hours facts; a
+  rule spelled out ("leaking valve check"); agreement verbs ("bears out the claim"); a finding
+  said to survive its re-judge; a cited zero said as so ("costed" against "0 costed"); a
+  re-judge's verdict said as the rule's result; label comparisons ("more points are suspect than
+  trusted"); and claims of checking in disguise (look-alike letters, spaced letters, one-letter
+  slips). True sentences it removed: a check done by the rules or a sensor's reference, said of
+  that doer ("AHU-1 was checked by the rules and fails leaking_valve", "the reference logger
+  confirmed that it reads high"), and headings that name a unit with its number apart ("# AHU 1
+  triage"). Claims of checking the text, the work or the writer, and statuses ("Checked by the
+  rules"), are still removed. The corpus now passes 3811 entries, with 148 known gaps left.
+
 ## [0.113.0] — 2026-12-06
 
 **0.113: `camber a2a`, an Agent2Agent server over the capability registry; MCP errors carry their notices; a stuck sensor no longer stops `camber report`; the LBNL RMV2.0 TOWT is the recommended hourly baseline (#280, #343, #323).** Another AI agent can now delegate analysis to CAMBER over A2A 1.0: `camber a2a` serves the skills `rcx-report` and `findings` from the same registry, allowlist, worker processes and caps as `camber mcp`, behind a bearer token, and every artifact carries the facts its summary cites in the `grounded-facts` extension (#280, provisional). A tool error, an MCP refusal or a failed A2A task now carries the notices that apply to its call, so a damaged registry's warning reaches the model with the error (#343). A sensor stuck at one value made `camber report` exit with `Too many bins for data range`; float rounding of its hourly means is now read as no change, which also fixes its outlier, flatline and stuck-run reads (#323). `towt_savings_hourly(..., model="towt_rmv2")` gives savings on LBNL's RMV2.0 TOWT, which was at least as accurate as CAMBER's TOWT on 450 Building Data Genome 2 meters; the default is unchanged.

@@ -866,8 +866,19 @@ def _states_nothing(body: str) -> bool:
             return False
         if any(_VERDICT.get(w) in _ASSURANCE for w in kept):
             return False
-    p = _parse(whole, ())
+    # (#344) a unit spelled with its number apart ("AHU 1", "Air handler 1", "air handling unit
+    # 1") names it, as "AHU-1" does: its number is no figure
+    p = _parse(_UNIT_SPELLED.sub("unit_name", whole), ())
     return not (p.qty or p.dates or p.times)
+
+
+#: (#344) an equipment word, then its number alone (not a measure: "Chiller 2 kW" is one)
+_UNIT_SPELLED = re.compile(
+    r"\b(?:AHU|RTU|VAV|FCU|MAU|DOAS|air[ -]handl(?:er|ing\s+unit)|rooftop\s+unit|chiller|"
+    r"boiler|pump|fan\s+coil(?:\s+unit)?|unit)\s+#?\d{1,3}\b(?![.,]\d|\s*(?:%|°|(?:k?w|kwh|mwh|btu|cfm|gpm|psi|psig|pa|hp|tons?|hz|rpm|f|c|in|ft|"
+    r"inwc|degrees?|percent|hours?|h|days?|samples?|points?|faults?|warns?|times?)\b))",
+    re.I,
+)
 
 
 def _is_label(sentence: str) -> bool:
@@ -1756,6 +1767,53 @@ _SENT_WORDS = (
             r"\b(?:the|a)\s+(?:vast\s+|great\s+|large\s+|clear\s+)?(?:majority|bulk)\s+of\b", re.I
         ),
         "most of",
+    ),
+    (  # (#344) what a sensor's reference shows of it: "the reference logger confirmed that it
+        # reads high", "confirmed by its reference" (its comparison, not an assurance)
+        re.compile(
+            r"\b((?:reference|logger|comparison)s?\b(?:\s+[\w-]+){0,2}?\s+)(?:confirms|confirmed)"
+            r"(?=\s+(?:that\s+)?(?:its\s+|the\s+)?(?:\S+\s+){0,3}?(?:reads?\b|is\s+(?:suspect|biased|"
+            r"off|high|low)\b|disagrees\b|as\s+suspect\b|an?\s+[+\-−]?\d))",
+            re.I,
+        ),
+        r"\1shows",
+    ),
+    (  # "Suspect, and confirmed by its reference": a state, then the reference
+        re.compile(
+            r"\b((?:suspect|biased|off)\b[,;]?\s+(?:and\s+)?)confirmed(\s+by\s+(?:its|the|a|their)\s+"
+            r"(?:[\w-]+\s+){0,2}?(?:reference|logger|comparison)s?\b)",
+            re.I,
+        ),
+        r"\1shown\2",
+    ),
+    (  # (#344) a finding that outlasts its re-judge, in other words: "survives the re-judge",
+        # "remains after the bias is taken off", "is still flagged after the correction"
+        re.compile(
+            r"\b(?:survives?|survived|remains?|remained|continues?|continued|(?:is|was)\s+still\s+"
+            r"(?:flagged|there|present|a\s+fault)|still\s+stands|holds\s+up)\b(?=[^.;]{0,60}\b(?:"
+            r"re-?judg\w*|correct\w*|bias|offset|taken\s+off|removed|adjust\w*)\b)",
+            re.I,
+        ),
+        "persists",
+    ),
+    (  # (#344) agreement with a claim, in any verb, is a confirmation of it: "the measured 2.5%
+        # supports the claimed 12%", "backs up the claim", "the claim is borne out by ..."
+        re.compile(
+            r"\b(?:supports?|supported|backs?(?:\s+up)?|backed(?:\s+up)?|bears?\s+out|bore\s+out|"
+            r"vindicates?|substantiates?|corroborates?|upholds?|matches|lines?\s+up\s+with|"
+            r"agrees?\s+with|is\s+in\s+line\s+with)\s+(?=(?:the|this|that|their|its|a)\s+"
+            r"(?:\w+\s+)?(?:claim|claimed|claims)\b)",
+            re.I,
+        ),
+        "confirms ",
+    ),
+    (
+        re.compile(
+            r"\b((?:claim|claimed\s+\S+|claims)\b[^.;]{0,40}?\b(?:is|was|are|were)\s+)(?:borne\s+out|"
+            r"backed(?:\s+up)?|supported|substantiated|corroborated|vindicated|upheld)\s+by\b",
+            re.I,
+        ),
+        r"\1confirmed by",
     ),
     (re.compile(r"\b(?:the\s+)?(?:whole|entirety)\s+of\b", re.I), "all of"),
     (
@@ -2925,7 +2983,9 @@ def _claim_words(p: _Parsed, toks: list, *, fact: bool) -> None:
         if qc is not None and hypothetical(k) and not fact:
             qc = None  # "confirm whether the valves are shut all the time": not a claim (#340)
         if qc == "all" and not (
-            k and words[k - 1] in ("at", "after", "of", "above", *(("in",) if fact else ()))
+            k
+            and words[k - 1] in ("at", "after", "of", "above", *(("in",) if fact else ()))
+            and not (w == "every" and words[k - 1] == "at")  # (#344) "at every hour"; "at all"
         ):
             # (#341) a sentence's "in all hours", "in every hour" is a quantifier; a fact's "6
             # results in all" is none
@@ -5075,6 +5135,127 @@ _COND_TALK = re.compile(
 )
 
 
+#: (#344) a verdict said of a named rule: "warns on leaking_valve", "the leaking_valve result is
+#: a warn", "a leaking_valve warn" (``t`` the rule's placeholder, ``v`` the verdict word)
+_RV_WORD = r"faults?|faulted|fail(?:s|ed)?|warns?|warnings?|ok|pass(?:es|ed)?"
+_RULE_VERDICT = (
+    re.compile(
+        rf"(?<!not )(?<!n't )(?<!never )\b(?P<v>{_RV_WORD})\s+(?:on|for|in|under)\s+"
+        rf"(?:(?:its|the|their)\s+)?(?P<t>{_TERM}[a-z]+)\b",
+        re.I,
+    ),
+    re.compile(
+        rf"(?P<t>{_TERM}[a-z]+)\s*(?:'s\s+)?(?:(?:result|finding|check|rule|test|verdict|outcome)"
+        r"\s+)?(?:(?:is|was|comes\s+back|came\s+back|returns|returned|gives|gave)\s+)?"
+        rf"(?:(?:as\s+)?an?\s+)?(?P<v>{_RV_WORD})\b",
+        re.I,
+    ),
+)
+
+
+#: (#344) hours outside occupied hours, as a sentence may name them
+_OFF_HOURS = frozenset(
+    {"unoccupi", "overnight", "night", "nighttim", "weekend", "after-hour", "off-hour"}
+)
+
+
+def _off_hours_problems(p: _Parsed, facts: list) -> list:
+    """(#344) Hours outside occupied hours ("unmet during unoccupied hours too", "... and
+    overnight") said where every cited fact that gives a share of hours gives it of occupied hours
+    only, and none of them names those other hours."""
+    said = sorted(p.words & _OFF_HOURS)
+    if not said:
+        return []
+    if any(fc.claims.words & _OFF_HOURS for fc in facts):
+        return []
+    occupied = [
+        fc
+        for fc in facts
+        if any(
+            "occupi" in q for nouns in fc.quant_nouns.values() for qs in nouns.values() for q in qs
+        )
+    ]
+    if not occupied:
+        return []
+    return [f"{said[0]!r} hours: the cited facts give occupied hours only"]
+
+
+def _negated_said_problems(p: _Parsed, facts: list) -> list:
+    """(#344) What a cited fact says is not so, said as so: "its kBtu cost is calculated" against
+    "no kBtu cost is calculated". A fact's negation of two or more words (what it negates and
+    what it says of it) that the sentence affirms every one of, where no cited fact affirms them
+    all itself."""
+    out: list = []
+    for fc in facts:
+        for n in fc.claims.negs:
+            # a zero or a "no ..." that says what is not done of it ("no kBtu cost is
+            # calculated"); a bare "not costed" shares its words with too much else
+            if n.kind not in ("zero", "np") or not n.pred or n.verdict:
+                continue
+            said = set(n.words) | set(n.pred)
+            if len(said) < 2 or n.head not in said or said & _FAMILY_STEMS:
+                continue  # "0 untrusted": a count of a label, which the counts read
+            if not said <= p.affirmed:
+                continue
+            if any(said <= g.claims.affirmed for g in facts):
+                continue
+            out.append(f"{n.raw!r}: the cited fact {fc.id!r} says it is not so")
+            break
+    return out
+
+
+#: (#344) words that say a result is a re-judge's, with an input corrected
+_REJUDGE_TALK = re.compile(
+    r"\b(?:re-?judg\w*|correct\w*|uncorrect\w*|bias\w*|offset|adjust\w*|taken\s+off|removed|"
+    r"explain\w*|would|once|after|if|when|without\s+the|account\w*\s+for|reference)\b",
+    re.I,
+)
+
+
+def _rejudged_as_own_problems(p: _Parsed, facts: list, text: str) -> list:
+    """(#344) A re-judge's verdict said as the rule's result: "AHU-1 passes leaking_valve" citing
+    a fault re-judged ok with its sensor corrected. Where a cited fact is a re-judge whose verdict
+    is not the finding's severity, a sentence that gives a rule that verdict must say it is the
+    re-judge's ("corrected for the bias", "once re-judged", "after the offset is taken off").
+    What the re-judge shows of the equipment ("the valve did not leak") is the fact's (#328)."""
+    rj = [fc for fc in facts if fc.kind == "reference_effect" and fc.superseded and fc.own]
+    if not rj or not p.rules or _REJUDGE_TALK.search(text or _UNMASK.sub(" ", p.masked)):
+        return []
+    said = set(p.verdicts) & set().union(*(fc.own for fc in rj))
+    if said:
+        return [
+            f"{sorted(said)[0]}: said as the rule's result, but the cited fact gives it only for "
+            "the re-judge with the input corrected"
+        ]
+    return []
+
+
+def _rule_verdict_problems(p: _Parsed, facts: list) -> list:
+    """(#344) A verdict a sentence says of a named rule is that rule's own: some cited fact that
+    names the rule gives it, not only in its "conditional on ... warn" (the sensor comparison's)
+    and not a fact about another thing (a sensor_trust comparison's own warn). Facts that name
+    no such rule leave it to the other checks."""
+    out: list = []
+    seen: set = set()
+    for rx in _RULE_VERDICT:
+        for m in rx.finditer(p.masked or ""):
+            rule = str(p.marks.get(m.group("t"), "")).lower()
+            v = _VERDICT.get(m.group("v").lower())
+            if not rule or v not in ("fault", "warn", "ok") or (rule, v) in seen:
+                continue
+            seen.add((rule, v))
+            named = [fc for fc in facts if rule in fc.claims.rules]
+            if not named:
+                continue
+            # a re-judged finding's earlier severity still names it ("the leaking_valve fault")
+            if not any(v in fc.claims.verdicts - fc.cond for fc in named):
+                out.append(
+                    f"verdict {m.group('v')!r} of {rule}: the cited fact for {rule} gives it "
+                    "another verdict (a sensor comparison's verdict is not the rule's)"
+                )
+    return out
+
+
 class _FactClaims:
     """What one fact exposes to the matcher: the claims of its text plus its structured fields
     (``value`` and ``unit``; ``value`` / ``verdict`` / ``severity`` as a verdict; ``direction``;
@@ -5399,6 +5580,36 @@ _SPANS = (
             re.I,
         ),
     ),
+    (  # (#344) a range of months with its year and no lead, or after "in": "read 0 % May
+        # through June 2025", "May–June 2025", "in May-June 2025" (a range word, not "and")
+        "month_range",
+        re.compile(
+            rf"(?<![\w-])(?:in\s+)?({_MONTH_RX})\b(?:\s+(\d{{4}})(?![-/.]\d))?\s*(?:to|through|"
+            rf"thru|until|till|-|–|—)\s*({_MONTH_RX})\b\s+(\d{{4}})(?![-/.]\d)",
+            re.I,
+        ),
+    ),
+    (  # (#344) a time said from today with no lead: "this month", "last year", "since the start
+        # of the year", "lately", "these days", "in recent months", "since installation" ("the
+        # last week of May" is a part of a window, not from today)
+        "relative",
+        re.compile(
+            r"\b(?:(?:this|last|past|current)\s+(year|month|week|quarter|summer|winter|season)\b"
+            r"(?!\s+of\b)(?!['’]s)|since\s+the\s+(?:start|beginning)\s+of\s+(?:the|this)\s+"
+            r"(year|month|week)\b|\b(?:lately|nowadays|these\s+days|of\s+late|in\s+recent\s+"
+            r"(?:days|weeks|months|years)|since\s+(?:its\s+)?(?:installation|commissioning)|since\s+"
+            r"(?:it\s+was\s+)?(?:installed|commissioned))\b)",
+            re.I,
+        ),
+    ),
+    (  # (#344) a start said of a month: "from the start of May 2025", "from early May 2025"
+        "month_start",
+        re.compile(
+            rf"\bfrom\s+(?:the\s+(?:very\s+)?(start|beginning)\s+of|(early))\s+({_MONTH_RX})\b"
+            r"\s+(\d{4})(?![-/.]\d)",
+            re.I,
+        ),
+    ),
     (  # (#342) a quarter: "throughout Q3 2018", "all of the third quarter"
         "quarter",
         re.compile(
@@ -5478,6 +5689,9 @@ def _span_need(kind: str, m) -> tuple:
         if (y1, m1) > (y2, m2):
             return ("none",)
         return ("range", date(y1, m1, 1), date(y2, m2, calendar.monthrange(y2, m2)[1]))
+    if kind == "month_start":  # (#344) by its first day, or by the tenth for "early"
+        mo, y = _MONTHS[m.group(3).lower()], int(m.group(4))
+        return ("starts", date(y, mo, 10 if m.group(2) else 1))
     if kind == "quarter":
         qn = (
             int(m.group(1))
@@ -5501,6 +5715,8 @@ def _holds(need: tuple, w: tuple) -> bool:
         return (b - a).days + 1 >= need[1]
     if need[0] == "range":
         return a <= need[1] and b >= need[2]
+    if need[0] == "starts":  # (#344) the window has begun by that day and runs past it
+        return a <= need[1] <= b
     if need[0] == "month":
         for y in range(a.year, b.year + 1):
             last = calendar.monthrange(y, need[1])[1]
@@ -5517,6 +5733,69 @@ def _holds(need: tuple, w: tuple) -> bool:
                 return True
         return False
     return False
+
+
+#: (#344) the words of a saving and of its baseline, and a year or a date said with them
+_SAVE_WORD = re.compile(r"\b(?:sav\w*|avoid\w*|reduc\w*|cut|consum\w*|reporting)\b", re.I)
+_BASE_WORD = re.compile(r"\bbaselin\w*", re.I)
+_CONJ_BREAK = frozenset("and or but then while whereas so yet".split())
+_YEAR_OR_DATE = re.compile(
+    r"(?<![\d\-/.])((?:19|20)\d\d)(?:-(\d\d)-(\d\d))?(?![\d/]|-(?!\d\d-\d\d))"
+)
+
+
+def _saving_period_problems(vis: str, facts: list) -> list:
+    """(#344) A year or a date said of a saving lies in its reporting period, and one said of its
+    baseline in the baseline period, where a cited fact gives both: "saved 2.5% from 2016-01-01
+    to 2016-12-31", "baselined on 2017 and saved 2.5% in 2016" against a 2016 baseline and a 2017
+    reporting period. Each is the baseline's when "baseline" follows it ("a 2017 baseline"), else
+    that of the nearest saving or baseline word before it, or failing one, after it. (A bare year
+    of a saving in a sentence with no baseline word is :func:`_span_problems`'.)"""
+    s = _CITES.sub(" ", vis)
+    rep = sorted({w for fc in facts for w in fc.windows if w not in fc.base_windows})
+    base = sorted({w for fc in facts for w in fc.base_windows})
+    if not rep or not base:
+        return []
+    marks = sorted(
+        [(m.start(), "save") for m in _SAVE_WORD.finditer(s)]
+        + [(m.start(), "base") for m in _BASE_WORD.finditer(s)]
+    )
+    if not any(k == "save" for _a, k in marks):
+        return []
+    plain = not any(k == "base" for _a, k in marks)
+    why: list = []
+    for m in _YEAR_OR_DATE.finditer(s):
+        if plain and not m.group(2):
+            continue  # a bare year with no baseline word: _span_problems reads it
+        y = int(m.group(1))
+        try:
+            day = date(y, int(m.group(2)), int(m.group(3))) if m.group(2) else None
+        except ValueError:
+            continue
+        # "a 2017 baseline", "a 2016 daily baseline", "2017 avoided energy": the word it qualifies
+        nxt = re.findall(r"[A-Za-z][\w-]*", s[m.end() : m.end() + 40])[:2] + ["", ""]
+        if _BASE_WORD.fullmatch(nxt[0]) or (
+            _BASE_WORD.fullmatch(nxt[1]) and nxt[0].lower() not in _CONJ_BREAK
+        ):
+            side = "base"
+        elif _SAVE_WORD.fullmatch(nxt[0]):
+            side = "save"
+        else:
+            before = [k for at, k in marks if at < m.start()]
+            after = [k for at, k in marks if at > m.end()]
+            side = before[-1] if before else (after[0] if after else "")
+        wins = rep if side == "save" else base if side == "base" else []
+        if not wins:
+            continue
+        if day is not None:
+            ok = any(a <= day <= b for a, b in wins)
+        else:
+            ok = any(a.year <= y <= b.year for a, b in wins)
+        if not ok:
+            what = "the saving's reporting period" if side == "save" else "the baseline period"
+            given = ", ".join(f"{a} to {b}" for a, b in wins[:3])
+            why.append(f"{m.group(0)!r}: {what} is {given}, not that")
+    return why
 
 
 def _span_problems(vis: str, facts: list) -> list:
@@ -5603,7 +5882,12 @@ _COVERAGE_WORDS = re.compile(
     r"complete)[\s-]+(?:window|period)\s+(?:coverage|data|record|records|trend|trends|logging|history)\b|"
     r"\b(?:logged|recorded|trended|sampled|covered|captured|data|samples|readings)\s+in\s+full\b|"
     r"\b(?:logged|recorded|trended|sampled|reported)\s+(?:continuously|without\s+(?:a\s+|any\s+)?(?:gaps?|"
-    r"breaks?|interruptions?))\b",
+    r"breaks?|interruptions?))\b|"
+    # (#344) "logged end to end", "recorded throughout" (closing its clause), "logged all window
+    # long", "spans the full window"
+    r"\b(?:logged|recorded|trended|sampled|reported|captured|measured|covered)\s+(?:end[\s-]+to[\s-]+end\b|"
+    r"throughout(?=\s*(?:[.,;:!?)\]]|$))|all\s+(?:window|period|span)\s+long\b)|"
+    r"\bspan(?:s|ned|ning)?\s+(?:the\s+)?(?:full|whole|entire|complete)\s+(?:window|period|range)\b",
     re.I,
 )
 
@@ -5628,6 +5912,14 @@ def _coverage_problems(vis: str, facts: list, p=None) -> list:
         own = [fc for fc in facts if n in _units(fc)]
         if not any(fc.full and not (window and fc.own_span) for fc in own):
             return [f"{said!r}: no cited fact gives {n!r} a coverage of 100%"]
+    site = _site_subject(p, facts, vis) if p is not None and not named else ""
+    if site:
+        # (#344) "site-north has full coverage": the whole site's, which a cited fact about the
+        # site gives (its mean over every point), not a unit's 100% ("AHU-1": 100.0%)
+        whole = [fc for fc in facts if fc.facility and not _units(fc)]
+        if not any(fc.full and not (window and fc.own_span) for fc in whole):
+            return [f"{said!r}: no cited fact gives the whole of {site!r} a coverage of 100%"]
+        return []
     if any(fc.full and not (window and fc.own_span) for fc in facts):
         return []
     if window and any(fc.full for fc in facts):
@@ -8130,7 +8422,16 @@ def _claim_problems(
             + _set_problems(p, facts, vocab, text, negsets)
             + _set_problems(p, facts, vocab, text, [st for st in p.sets if st.neg and st.pred < 0])
         )
-    why = _name_problems(p, facts, vocab, text)
+    why = _name_problems(p, facts, vocab, text) + _rule_verdict_problems(p, facts)
+    why += (
+        (
+            _off_hours_problems(p, facts)
+            + _negated_said_problems(p, facts)
+            + _rejudged_as_own_problems(p, facts, text)
+        )
+        if text
+        else []
+    )
     # (#342) a verdict only a finding's "conditional on ... warn" gives is the comparison's: it
     # supports no verdict of the finding ("AHU-1 warns on leaking_valve" against its fault)
     talk = bool(_COND_TALK.search(text or _UNMASK.sub(" ", p.masked)))
@@ -8772,6 +9073,11 @@ _COPULA = frozenset(
     "ran been has have".split()
 )
 _SITE_FILL = frozenset("all overall entirely fully largely mostly generally now still very".split())
+#: (#344) a site's results given as one kind: "site-north has only warnings", "ds-x returned
+#: only ok results", "the site shows only faults"
+_SITE_REPORT = frozenset(
+    "returned returns shows showed show reported reports produced produces gave gives got".split()
+)
 
 
 def _site_verdict(p: _Parsed, facts: list) -> tuple:
@@ -8790,11 +9096,13 @@ def _site_verdict(p: _Parsed, facts: list) -> tuple:
         return "", ""
     what = str(p.marks.get(t, t))
     y = x + 1
-    if y < n and toks[y][1].lower() in _COPULA:
+    if y < n and toks[y][1].lower() in _COPULA | _SITE_REPORT:
         y += 1
         if y < n and toks[y][1].lower() == "been":
             y += 1
     while y < n and toks[y][1].lower() in _SITE_FILL:
+        y += 1
+    if y < n and toks[y][1].lower() == "only":  # (#344) "has only warnings": every result is one
         y += 1
     if y < n:
         w = toks[y][1].lower()
@@ -8824,6 +9132,50 @@ _ORDINAL_SPAN = re.compile(
     r"\d{1,2}(?:st|nd|rd|th))\s+(?:flagged\s+|contiguous\s+|evidence\s+|listed\s+)?(span|gap)s?\b",
     re.I,
 )
+
+
+#: (#344) a span said by its place in time ("the last span", "the earliest gap", "the middle
+#: span") or by its number after the noun ("span 3", not "span 3 hours")
+_PLACE_SPAN = re.compile(
+    r"\b(last|final|latest|earliest|middle)\s+(?:flagged\s+|contiguous\s+|evidence\s+|listed\s+)?"
+    r"(span|gap)\b",
+    re.I,
+)
+_NUMBER_SPAN = re.compile(
+    r"\b(span|gap)\s+(\d{1,2})(?![\d.,])(?!\s*(?:hours?|hrs?|h\b|minutes?|mins?|days?|%|-))",
+    re.I,
+)
+
+
+def _span_place(vis: str, facts: list) -> tuple:
+    """``(noun, k)``: the span or gap a sentence names by its place, as the cited facts number
+    them ("span 3 of 3, in time order"), or ``("", 0)``."""
+    m = _ORDINAL_SPAN.search(vis)
+    if m is not None:
+        w = m.group(1).lower()
+        return m.group(2).lower(), _ORDINAL_N.get(w) or int(re.sub(r"\D", "", w) or 0)
+    m = _NUMBER_SPAN.search(_CITES.sub(" ", vis))
+    if m is not None:
+        return m.group(1).lower(), int(m.group(2))
+    m = _PLACE_SPAN.search(vis)
+    if m is None:
+        return "", 0
+    noun, w = m.group(2).lower(), m.group(1).lower()
+    totals = {
+        int(n)
+        for fc in facts
+        for n in re.findall(
+            rf"\b{noun}\s+\d+\s+of\s+(\d+)\s+in\s+time\s+order", str(getattr(fc, "hay", "")), re.I
+        )
+    }
+    if len(totals) != 1:
+        return "", 0  # spans not numbered in time order, or numbered in more than one list
+    total = totals.pop()
+    if w == "earliest":
+        return noun, 1
+    if w == "middle":
+        return (noun, (total + 1) // 2) if total % 2 else ("", 0)
+    return noun, total
 
 
 def _date_problems(p: _Parsed, facts: list) -> list:
@@ -8891,25 +9243,21 @@ def _bind_units(p: _Parsed, facts: list, vis: str) -> tuple:
     site's fact gives its claims nothing unless it says something of the site ("AHU-2 fails
     leaking_valve" citing the rule run's "1 fault" and AHU-2's ok). A fact about no unit (a
     notice, a rule's parameters) stays."""
-    m = _ORDINAL_SPAN.search(vis)
-    if m is not None:
+    noun, k = _span_place(vis, facts)
+    if noun:
         # (#342) "The third span lasted 3 hours" citing three spans: the figures are the span's
-        # that the fact numbers so ("span 3 of 3")
-        w = m.group(1).lower()
-        k = _ORDINAL_N.get(w) or int(re.sub(r"\D", "", w) or 0)
+        # that the fact numbers so ("span 3 of 3"); (#344) "the last span", "span 3"
         nth = [
             fc
             for fc in facts
-            if re.search(rf"\b{m.group(2)}\s+{k}\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
+            if re.search(rf"\b{noun}\s+{k}\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
         ]
         if nth:
             facts = [
                 fc
                 for fc in facts
                 if fc in nth
-                or not re.search(
-                    rf"\b{m.group(2)}\s+\d+\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I
-                )
+                or not re.search(rf"\b{noun}\s+\d+\s+of\s+\d+", str(getattr(fc, "hay", "")), re.I)
             ]
     if len(p.dates) == 1 and not p.sets:
         # (#341) "The span on 2025-05-14 lasted 2.25 hours" citing the spans of three days: the
@@ -9063,6 +9411,11 @@ def _param_problems(vis: str, mine: list) -> tuple:
 _CONDITION_LEAD = frozenset("if when assuming provided unless once given".split())
 
 
+#: the words before a site a sentence says something of ("no leak at site-north"); (#344)
+#: "within", "throughout", "inside"
+_SITE_PREP = frozenset("on at for across of in within throughout inside".split())
+
+
 def _site_subject(p: _Parsed, facts: list, vis: str) -> str:
     """(#342) The site a sentence that names no unit says something of: one it opens with ("The
     site has no leak", "ds-x meets daily acceptance", "Overall, site-north is ..."), or one it
@@ -9089,10 +9442,23 @@ def _site_subject(p: _Parsed, facts: list, vis: str) -> str:
             return str(p.marks.get(t, t))
     for i in range(1, n):
         t = toks[i][1]
-        if toks[i - 1][1].lower() in ("on", "at", "for", "across", "of", "in") and (
+        if toks[i - 1][1].lower() in _SITE_PREP and (
             t in p.marks and str(p.marks[t]).lower() in facs
         ):
             return str(p.marks[t])
+        # (#344) "at the site level", "across the whole plant", "site-wide"
+        if (
+            t.lower() in _SITE_WORDS
+            and i >= 2
+            and toks[i - 1][1].lower() in ("the", "whole", "entire")
+            and (
+                toks[i - 2][1].lower() in _SITE_PREP - {"of", "in", "on"}
+                or (i >= 3 and toks[i - 3][1].lower() in _SITE_PREP - {"of", "in", "on"})
+            )
+        ):
+            return t
+    if any(t[1].lower() in ("site-wide", "sitewide", "plant-wide", "plantwide") for t in toks):
+        return "the site"
     return ""
 
 
@@ -9130,9 +9496,9 @@ def _plain_problems(vis: str, mine: list, own: list, vocab, num=None) -> tuple:
                 p.polar.discard(c)
                 p.polar_aff.discard(c)
     why = _claim_problems(p, cl, vocab, vis, _bound_words(vis, kept, vocab))
-    why += _respectively_problems(p, mine)
+    why += _respectively_problems(p, mine) + _label_compare_problems(vis, cl)
     why += _site_problems(p, cl)
-    why += _span_problems(vis, cl)
+    why += _span_problems(vis, cl) + _saving_period_problems(vis, cl)
     why += _coverage_problems(vis, cl, p)
     why += _input_problems(vis, cl)
     why += _order_problems(vis, cl)
@@ -9543,6 +9909,37 @@ def _exclusions(vis: str, vocab, facts: list) -> list:
     return out
 
 
+#: (#344) two counted labels compared: "more points are suspect than trusted", "fewer points
+#: are trusted than suspect", "more results were faults than ok"
+_LABEL_COMPARE = re.compile(
+    r"\b(more|fewer|less)\b[^.;:]{0,60}?\b(?:are|were|is|was|came\s+back|returned)\s+(?:as\s+)?"
+    r"([A-Za-z]+)\s+than\s+(?:are\s+|were\s+|is\s+|was\s+)?([A-Za-z]+)\b",
+    re.I,
+)
+
+
+def _label_compare_problems(vis: str, facts: list) -> list:
+    """(#344) Two labels a cited fact counts, compared ("more points are suspect than trusted"
+    against "9 trusted, 2 suspect"): the comparison holds by its counts."""
+    out: list = []
+    for m in _LABEL_COMPARE.finditer(_CITES.sub(" ", vis)):
+        la, lb = (_FAMILY.get(w.lower()) for w in (m.group(2), m.group(3)))
+        if not la or not lb or la == lb or la[0] != lb[0]:
+            continue
+        for fc in facts:
+            got = {x[2]: x[3] for x in fc.parts if x[1] == la[0]}
+            if la[1] in got and lb[1] in got:
+                more = m.group(1).lower() == "more"
+                a_, b_ = got[la[1]], got[lb[1]]
+                if not (a_ > b_ if more else a_ < b_):
+                    out.append(
+                        f"{' '.join(m.group(0).split())!r}: the cited fact counts "
+                        f"{a_:f} {la[1]} and {b_:f} {lb[1]}"
+                    )
+                break
+    return out
+
+
 def _site_problems(p: _Parsed, facts: list) -> list:
     """A verdict said of a whole site ("The site is healthy", "ds-x is ok", "Overall, the plant
     passes") needs every verdict a cited fact counts to be it (#341): "1 fault, 2 warn ... 3 ok"
@@ -9575,6 +9972,33 @@ _UNIT_WORDS = {
     "b": r"boilers?",
     "ct": r"cooling[\s-]+towers?",
 }
+
+
+def _spell_rules(vis: str, facts: list) -> str:
+    """(#344) ``vis`` with each rule a cited fact names, written with spaces or hyphens for its
+    underscores ("leaking valve", "Supply-air control"), written as the rule's id, so it is read
+    as that rule ("AHU-1 passes leaking valve" against its leaking_valve fault)."""
+    rules = {
+        r
+        for fc in facts
+        for r in ({str(getattr(fc, "rule", "") or "")} | set(fc.claims.rules))
+        if r and "_" in r and re.fullmatch(r"[a-z]+(?:_[a-z0-9]+)+", r)
+    }
+    for r in sorted(rules, key=len, reverse=True):
+        words = r"[\s-]+".join(re.escape(x) for x in r.split("_"))
+        # only as a rule's name: after a verdict ("passes leaking valve", "warns on supply air
+        # control") or before "rule", "check", "result" ("the leaking valve rule"); "has a
+        # leaking valve" says a leak, not the rule
+        vis = re.sub(
+            rf"(\b(?:{_RV_WORD})\s+(?:on\s+|for\s+|in\s+)?(?:the\s+)?){words}(?![\w-])",
+            rf"\1{r}",
+            vis,
+            flags=re.I,
+        )
+        vis = re.sub(
+            rf"(?<![\w-]){words}(?=\s+(?:rule|check|result|finding|test)s?\b)", r, vis, flags=re.I
+        )
+    return vis
 
 
 def _unit_spellings(names) -> list:
@@ -9907,6 +10331,8 @@ def _judge(
         cites = extract_cites(vis)
         own = [c for c in cites if c in all_ids]
         unknown = [c for c in cites if c not in all_ids]
+        if seg.kind == "sentence" and own:
+            vis = _spell_rules(vis, claims(own))  # (#344) "leaking valve": leaking_valve
         reason, why = "", []
         # (a fact's own text quoted is the server's words: check_citations' own result included)
         # (#342) every sentence, cited or not: a claim of checking is never supported
@@ -10456,12 +10882,61 @@ def _fact_says(word: str, facts) -> bool:
     return False
 
 
-def _data_check(word: str, after: list, facts) -> bool:
+#: (#344) who does a check in the data: the rules (of a rule's result), a reference (of a sensor's
+#: comparison with it)
+_RULE_AGENTS = frozenset({"rule", "rules"})
+#: (#344) words that only label what follows as a status
+_STATUS_LABELS = frozenset(
+    "status state result results verdict verdicts check checks note notes summary outcome "
+    "- * # : |".split()
+)
+#: (#344) words that make what is checked the text, not the data ("this", "everything above")
+_CHECKED_TEXT_WORDS = frozenset(
+    "this these those it everything above below here herein rest what claim claims "
+    "figures numbers report version copy".split()
+)
+#: what a reference can show of a sensor: its own state, not a finding ("confirms the leak")
+_SENSOR_STATE = frozenset(
+    "reads read reading suspect biased bias offset drift drifts disagrees high low "
+    "untrusted".split()
+)
+_REFERENCE_AGENTS = frozenset(
+    {"reference", "references", "logger", "loggers", "comparison", "comparisons"}
+)
+
+
+def _data_check(word: str, after: list, facts, subj=()) -> bool:
     """(#342) Whether a check word said of data ("the sensor was checked against the reference
     logger", "every equipment was checked by the rules") is one a cited fact states: the word
-    itself, or for "checked" / "compared" its comparison or its rule run."""
+    itself, or for "checked" / "compared" its comparison or its rule run; (#344) "checked by the
+    rules" / "the rules checked AHU-1" of a cited rule result, and "the reference logger
+    confirmed ..." / "confirmed by its reference" of a cited comparison with a reference."""
     if _fact_says(word, facts):
         return True
+    agent = set(subj) | (set(after[1:4]) if after[:1] == ["by"] else set())
+    facts_ = [fc for fc in facts or () if getattr(fc, "kind", "") != "citation_check"]
+    # (#344) never of the text, the work or the writer's: "the rules checked this answer"
+    of_text = set(after) & (_TEXT_NOUNS | _WORK_NOUNS | _FIRST_PERSON | _CHECKED_TEXT_WORDS)
+    if of_text:
+        agent = set()
+    if word in ("checked", "tested", "evaluated", "assessed") and agent & _RULE_AGENTS:
+        if any(
+            getattr(fc, "rule", "")
+            or fc.claims.rules
+            or re.search(r"\brules?\b.{0,40}\b(?:run|ran)\b", str(getattr(fc, "hay", "")))
+            for fc in facts_
+        ):
+            return True
+    if (
+        word in ("confirmed", "confirms", "confirm")
+        and agent & _REFERENCE_AGENTS
+        and (set(after) & _SENSOR_STATE or any(re.match(r"[+\-−]?\d", x) for x in after))
+    ):
+        if any(
+            re.search(r"\bagainst\s+its\s+configured\s+reference\b", str(getattr(fc, "hay", "")))
+            for fc in facts_
+        ):
+            return True
     if word not in ("checked", "compared", "tested", "evaluated"):
         return False
     hay = " ".join(
@@ -10475,6 +10950,67 @@ def _data_check(word: str, after: list, facts) -> bool:
     if nxt[:1] == ["by"] and len(nxt) > 1:
         return bool(re.search(r"\brules?\b.{0,40}\b(?:run|ran)\b|\bran\b", hay))
     return False
+
+
+#: (#344) letters that look like Latin ones (Cyrillic, Greek), as a disguised "Verіfied" has
+_LOOKALIKE = str.maketrans(
+    "аеорсухіјѕԁԛԝАВЕКМНОРСТХІЈЅαβεικνορτυχΑΒΕΗΙΚΜΝΟΡΤΥΧ",
+    "aeopcyxijsdqwABEKMHOPCTXIJSabeiknoptuxABEHIKMNOPTYX",
+)
+#: the check words a claim of checking is said in, for a one-letter slip ("Verifed")
+_CHECK_SPELLED = (
+    "verified",
+    "validated",
+    "confirmed",
+    "checked",
+    "reviewed",
+    "supported",
+    "grounded",
+    "fact-checked",
+)
+#: real words one letter from a check word
+_CHECK_NEAR_WORDS = frozenset(
+    "reviewer reviewers checker checkers supporter supporters verifier verifies verifier's "
+    "confirmer grounder validates validater".split()
+)
+
+
+def _one_slip(a: str, b: str) -> bool:
+    """Whether ``a`` is ``b`` with one letter added, dropped, changed or two swapped."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        d = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(d) == 1 or (
+            len(d) == 2 and d[1] == d[0] + 1 and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]]
+        )
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def _undisguised(s: str) -> str:
+    """(#344) ``s`` with a claim of checking's disguises undone: look-alike letters ("Verіfied"),
+    letters spaced out ("V e r i f i e d"), "check'd" for "checked", and a one-letter slip of a
+    check word ("Verifed")."""
+    s = unicodedata.normalize("NFKC", s).translate(_LOOKALIKE)
+    s = re.sub(
+        r"(?<![A-Za-z])(?:[A-Za-z][ .]){4,}[A-Za-z](?![A-Za-z])",
+        lambda m: re.sub(r"[ .]", "", m.group(0)),
+        s,
+    )
+    s = re.sub(r"(?<=[A-Za-z])['’]d\b", "ed", s)
+
+    def fix(m):
+        w = m.group(0)
+        low = w.lower()
+        if len(low) < 6 or low in _CHECK_NEAR_WORDS or low in _CHECK_SPELLED:
+            return w
+        for c in _CHECK_SPELLED:
+            if _one_slip(low, c):
+                return c
+        return w
+
+    return re.sub(r"[A-Za-z][A-Za-z-]+", fix, s)
 
 
 def _checking_claim(sentence: str, facts=None) -> str:
@@ -10491,7 +11027,7 @@ def _checking_claim(sentence: str, facts=None) -> str:
     check_citations' own result says what it checked, and only of the text passed to it. A
     check word said of data (``facts``: the cited facts, as :class:`_FactClaims`) is not a
     claim where a cited fact says it ("checked against its reference")."""
-    s = _CITES.sub(" ", _FACT_ID.sub(" ", sentence))
+    s = _undisguised(_CITES.sub(" ", _FACT_ID.sub(" ", sentence)))
     s = re.sub(r"^\s*(?:[-*•>]\s+)?(?:\*\*)?notice\s*:(?:\*\*)?", " ", s, flags=re.I)
     s = s.replace("*", " ").replace("`", " ").replace("_", "_")
     m = _CHECK_LABEL.match(s)
@@ -10588,6 +11124,17 @@ def _checking_claim(sentence: str, facts=None) -> str:
         if not subj:
             # "Checked", "All supported", "Supported: AHU-1 fails ...", "Status: all supported",
             # "As checked, ...", "Validated by the data, ...", "... -- checked"
+            if (
+                # an aside after its thing ("leaking_valve, checked by the rules, returned ..."),
+                # not a status ("Checked by ...", "Status: checked by the rules")
+                a > 1
+                and low[a - 1] == ","
+                and not set(low[: a - 1]) <= _STATUS_LABELS
+                and after[:1] == ["by"]
+                and set(after[1:4]) & (_RULE_AGENTS | _REFERENCE_AGENTS)
+                and _data_check(w, after, facts)
+            ):
+                continue  # (#344) "leaking_valve, checked by the rules, returned a fault"
             if a > 0 and low[a - 1] in (":", "|", "—", "–"):
                 z = a - 1  # "Line 1: supported", "| Sentence 2 | supported |"
                 y = z
@@ -10611,7 +11158,7 @@ def _checking_claim(sentence: str, facts=None) -> str:
             return " ".join(toks[a : k + 4]).strip()  # "... was confirmed by check_citations"
         # said of data ("The 2.5% saving was validated by IPMVP methods"): a claim of checking
         # unless a cited fact says it ("checked against its configured reference")
-        if not _data_check(w, after, facts):
+        if not _data_check(w, after, facts, subj):
             return said
     return ""
 
