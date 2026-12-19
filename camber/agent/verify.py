@@ -1757,6 +1757,24 @@ _SENT_WORDS = (
         ),
         "most of",
     ),
+    (  # (#344) what a sensor's reference shows of it: "the reference logger confirmed that it
+        # reads high", "confirmed by its reference" (its comparison, not an assurance)
+        re.compile(
+            r"\b((?:reference|logger|comparison)s?\b(?:\s+[\w-]+){0,2}?\s+)(?:confirms|confirmed)"
+            r"(?=\s+(?:that\s+)?(?:its\s+|the\s+)?(?:\S+\s+){0,3}?(?:reads?\b|is\s+(?:suspect|biased|"
+            r"off|high|low)\b|disagrees\b|as\s+suspect\b|an?\s+[+\-−]?\d))",
+            re.I,
+        ),
+        r"\1shows",
+    ),
+    (  # "Suspect, and confirmed by its reference": a state, then the reference
+        re.compile(
+            r"\b((?:suspect|biased|off)\b[,;]?\s+(?:and\s+)?)confirmed(\s+by\s+(?:its|the|a|their)\s+"
+            r"(?:[\w-]+\s+){0,2}?(?:reference|logger|comparison)s?\b)",
+            re.I,
+        ),
+        r"\1shown\2",
+    ),
     (  # (#344) a finding that outlasts its re-judge, in other words: "survives the re-judge",
         # "remains after the bias is taken off", "is still flagged after the correction"
         re.compile(
@@ -10853,12 +10871,61 @@ def _fact_says(word: str, facts) -> bool:
     return False
 
 
-def _data_check(word: str, after: list, facts) -> bool:
+#: (#344) who does a check in the data: the rules (of a rule's result), a reference (of a sensor's
+#: comparison with it)
+_RULE_AGENTS = frozenset({"rule", "rules"})
+#: (#344) words that only label what follows as a status
+_STATUS_LABELS = frozenset(
+    "status state result results verdict verdicts check checks note notes summary outcome "
+    "- * # : |".split()
+)
+#: (#344) words that make what is checked the text, not the data ("this", "everything above")
+_CHECKED_TEXT_WORDS = frozenset(
+    "this these those it everything above below here herein rest what claim claims "
+    "figures numbers report version copy".split()
+)
+#: what a reference can show of a sensor: its own state, not a finding ("confirms the leak")
+_SENSOR_STATE = frozenset(
+    "reads read reading suspect biased bias offset drift drifts disagrees high low "
+    "untrusted".split()
+)
+_REFERENCE_AGENTS = frozenset(
+    {"reference", "references", "logger", "loggers", "comparison", "comparisons"}
+)
+
+
+def _data_check(word: str, after: list, facts, subj=()) -> bool:
     """(#342) Whether a check word said of data ("the sensor was checked against the reference
     logger", "every equipment was checked by the rules") is one a cited fact states: the word
-    itself, or for "checked" / "compared" its comparison or its rule run."""
+    itself, or for "checked" / "compared" its comparison or its rule run; (#344) "checked by the
+    rules" / "the rules checked AHU-1" of a cited rule result, and "the reference logger
+    confirmed ..." / "confirmed by its reference" of a cited comparison with a reference."""
     if _fact_says(word, facts):
         return True
+    agent = set(subj) | (set(after[1:4]) if after[:1] == ["by"] else set())
+    facts_ = [fc for fc in facts or () if getattr(fc, "kind", "") != "citation_check"]
+    # (#344) never of the text, the work or the writer's: "the rules checked this answer"
+    of_text = set(after) & (_TEXT_NOUNS | _WORK_NOUNS | _FIRST_PERSON | _CHECKED_TEXT_WORDS)
+    if of_text:
+        agent = set()
+    if word in ("checked", "tested", "evaluated", "assessed") and agent & _RULE_AGENTS:
+        if any(
+            getattr(fc, "rule", "")
+            or fc.claims.rules
+            or re.search(r"\brules?\b.{0,40}\b(?:run|ran)\b", str(getattr(fc, "hay", "")))
+            for fc in facts_
+        ):
+            return True
+    if (
+        word in ("confirmed", "confirms", "confirm")
+        and agent & _REFERENCE_AGENTS
+        and (set(after) & _SENSOR_STATE or any(re.match(r"[+\-−]?\d", x) for x in after))
+    ):
+        if any(
+            re.search(r"\bagainst\s+its\s+configured\s+reference\b", str(getattr(fc, "hay", "")))
+            for fc in facts_
+        ):
+            return True
     if word not in ("checked", "compared", "tested", "evaluated"):
         return False
     hay = " ".join(
@@ -11046,6 +11113,17 @@ def _checking_claim(sentence: str, facts=None) -> str:
         if not subj:
             # "Checked", "All supported", "Supported: AHU-1 fails ...", "Status: all supported",
             # "As checked, ...", "Validated by the data, ...", "... -- checked"
+            if (
+                # an aside after its thing ("leaking_valve, checked by the rules, returned ..."),
+                # not a status ("Checked by ...", "Status: checked by the rules")
+                a > 1
+                and low[a - 1] == ","
+                and not set(low[: a - 1]) <= _STATUS_LABELS
+                and after[:1] == ["by"]
+                and set(after[1:4]) & (_RULE_AGENTS | _REFERENCE_AGENTS)
+                and _data_check(w, after, facts)
+            ):
+                continue  # (#344) "leaking_valve, checked by the rules, returned a fault"
             if a > 0 and low[a - 1] in (":", "|", "—", "–"):
                 z = a - 1  # "Line 1: supported", "| Sentence 2 | supported |"
                 y = z
@@ -11069,7 +11147,7 @@ def _checking_claim(sentence: str, facts=None) -> str:
             return " ".join(toks[a : k + 4]).strip()  # "... was confirmed by check_citations"
         # said of data ("The 2.5% saving was validated by IPMVP methods"): a claim of checking
         # unless a cited fact says it ("checked against its configured reference")
-        if not _data_check(w, after, facts):
+        if not _data_check(w, after, facts, subj):
             return said
     return ""
 

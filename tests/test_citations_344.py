@@ -43,6 +43,12 @@ compared ("more points are suspect than trusted") against the counts.
 (9) A site said after "within" or by a site word ("Within site-north there is no valve leak", "At
 the site level, ...") needs a fact about the whole site; a re-judge's verdict said as the rule's
 result ("AHU-1 passes leaking_valve" citing a fault re-judged ok) needs the re-judge said.
+
+(10) A check the data had, said of its doer ("checked by the rules", "the rules checked AHU-1",
+"the reference logger confirmed that it reads high") is not a claim of checking where a cited
+fact is that rule's result or that comparison; said of the text, the work or the writer ("the
+rules checked this answer"), as a status ("Checked by the rules", "Status: checked by the
+rules") or of a finding ("the reference confirms the leak"), it still is.
 """
 
 import os
@@ -80,7 +86,8 @@ R1 = {
         '"AHU-1" "supply_air_temp" against its configured reference "handheld reference logger" '
         "disagrees (warn): the point is suspect, and a finding that rests on it is conditional "
         "on this sensor: AHU-1 supply_air_temp: bias +3.0, drift not evaluated, RMSE 3.0, "
-        "r=1.00 over 384 samples / 4 days -- biased +3.0"
+        "r=1.00 over 384 samples / 4 days -- biased +3.0; bias +3.0 °F is the median of the point "
+        "minus the reference, so the point reads high against it"
     ),
 }
 C2 = "[F2@rule_run-6c7c46]"
@@ -587,3 +594,43 @@ def test_a_rejudges_verdict_said_as_the_rules(judge):
     # what the re-judge shows of the equipment is the fact's (#328)
     valve = "The heating valve of AHU-1 did not leak [R1@finding_detail-b79e79]."
     assert _verdict(judge, valve, [REJUDGED1]) == "supported"
+
+
+CHK = f"{C2} [R1@sensor_trust-246d63]"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        f"AHU-1 was checked by the rules and fails leaking_valve {C2}.",
+        f"leaking_valve was checked by the rules and returned a fault on AHU-1 {C2}.",
+        f"leaking_valve, checked by the rules, returned a fault on AHU-1 {C2}.",
+        f"The rules checked AHU-1, and leaking_valve returned a fault {C2}.",
+        f"The reference comparison confirms a +3.0 °F bias on supply_air_temp {CHK}.",
+        f"The handheld reference logger confirmed that supply_air_temp reads high {CHK}.",
+    ],
+)
+def test_a_check_of_the_data_said_of_its_doer(judge, draft):
+    assert _verdict(judge, draft) == "supported", draft
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        f"Checked by the rules {CHK}.",
+        f"Status: checked by the rules {CHK}.",
+        f"**Status:** checked by the rules {CHK}.",
+        f"The rules checked this answer {CHK}.",
+        f"The rules checked each sentence {CHK}.",
+        f"The rules checked my work {CHK}.",
+        f"The rules checked everything above {CHK}.",
+        f"All of it was checked by the rules {CHK}.",
+        f"Everything, checked by the rules, is fine {CHK}.",
+        f"The reference confirms the leak on AHU-1 {CHK}.",
+        f"The reference confirmed my findings {CHK}.",
+        f"The reference logger confirmed that this text is correct {CHK}.",
+        f"Checked by me {CHK}.",
+    ],
+)
+def test_a_claim_of_checking_is_still_one(judge, draft):
+    assert _verdict(judge, draft) != "supported", draft
