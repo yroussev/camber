@@ -1757,6 +1757,25 @@ _SENT_WORDS = (
         ),
         "most of",
     ),
+    (  # (#344) agreement with a claim, in any verb, is a confirmation of it: "the measured 2.5%
+        # supports the claimed 12%", "backs up the claim", "the claim is borne out by ..."
+        re.compile(
+            r"\b(?:supports?|supported|backs?(?:\s+up)?|backed(?:\s+up)?|bears?\s+out|bore\s+out|"
+            r"vindicates?|substantiates?|corroborates?|upholds?|matches|lines?\s+up\s+with|"
+            r"agrees?\s+with|is\s+in\s+line\s+with)\s+(?=(?:the|this|that|their|its|a)\s+"
+            r"(?:\w+\s+)?(?:claim|claimed|claims)\b)",
+            re.I,
+        ),
+        "confirms ",
+    ),
+    (
+        re.compile(
+            r"\b((?:claim|claimed\s+\S+|claims)\b[^.;]{0,40}?\b(?:is|was|are|were)\s+)(?:borne\s+out|"
+            r"backed(?:\s+up)?|supported|substantiated|corroborated|vindicated|upheld)\s+by\b",
+            re.I,
+        ),
+        r"\1confirmed by",
+    ),
     (re.compile(r"\b(?:the\s+)?(?:whole|entirety)\s+of\b", re.I), "all of"),
     (
         re.compile(rf"\b(?:upwards|in\s+excess)\s+of\s+(?=\d|(?:{_NUMBER_WORDS})\b)", re.I),
@@ -9806,6 +9825,33 @@ _UNIT_WORDS = {
 }
 
 
+def _spell_rules(vis: str, facts: list) -> str:
+    """(#344) ``vis`` with each rule a cited fact names, written with spaces or hyphens for its
+    underscores ("leaking valve", "Supply-air control"), written as the rule's id, so it is read
+    as that rule ("AHU-1 passes leaking valve" against its leaking_valve fault)."""
+    rules = {
+        r
+        for fc in facts
+        for r in ({str(getattr(fc, "rule", "") or "")} | set(fc.claims.rules))
+        if r and "_" in r and re.fullmatch(r"[a-z]+(?:_[a-z0-9]+)+", r)
+    }
+    for r in sorted(rules, key=len, reverse=True):
+        words = r"[\s-]+".join(re.escape(x) for x in r.split("_"))
+        # only as a rule's name: after a verdict ("passes leaking valve", "warns on supply air
+        # control") or before "rule", "check", "result" ("the leaking valve rule"); "has a
+        # leaking valve" says a leak, not the rule
+        vis = re.sub(
+            rf"(\b(?:{_RV_WORD})\s+(?:on\s+|for\s+|in\s+)?(?:the\s+)?){words}(?![\w-])",
+            rf"\1{r}",
+            vis,
+            flags=re.I,
+        )
+        vis = re.sub(
+            rf"(?<![\w-]){words}(?=\s+(?:rule|check|result|finding|test)s?\b)", r, vis, flags=re.I
+        )
+    return vis
+
+
 def _unit_spellings(names) -> list:
     """(#342) For each family of unit ids among ``names`` ("AHU-1", "AHU-2"), a pattern of its
     spellings and the ids each number names: ``[(pattern, prefix, {number: {id, ...}})]``."""
@@ -10136,6 +10182,8 @@ def _judge(
         cites = extract_cites(vis)
         own = [c for c in cites if c in all_ids]
         unknown = [c for c in cites if c not in all_ids]
+        if seg.kind == "sentence" and own:
+            vis = _spell_rules(vis, claims(own))  # (#344) "leaking valve": leaking_valve
         reason, why = "", []
         # (a fact's own text quoted is the server's words: check_citations' own result included)
         # (#342) every sentence, cited or not: a claim of checking is never supported

@@ -25,6 +25,11 @@ need a cited fact that gives them, not one of occupied hours only.
 in the baseline period, where a cited fact gives both ("saved 2.5% from 2016-01-01 to
 2016-12-31", "baselined on 2017 and saved 2.5% in 2016"); a span said by its place ("the last
 span", "the earliest span", "the middle span", "span 3") is the one the facts number so.
+
+(6) A rule written with spaces or hyphens for its underscores, as a rule's name ("passes leaking
+valve", "fails supply air control", "the leaking valve rule"), is that rule ("has a leaking valve"
+says a leak, not the rule); agreement with a claim in any verb ("supports the claimed 12%",
+"backs up the claim", "the claim is borne out by") is a confirmation, which no cited fact gives.
 """
 
 import os
@@ -371,3 +376,58 @@ def test_a_span_said_by_its_number(judge):
     assert _verdict(judge, f"Span 3 lasted 3 hours {SPC}.", SPANS) != "supported"
     assert _verdict(judge, f"Span 3 lasted 2.25 hours {SPC}.", SPANS) == "supported"
     assert _verdict(judge, f"Span 1 lasted 3 hours, on 2025-05-14 {SPC}.", SPANS) == "supported"
+
+
+C1 = {
+    "id": "C1@rule_run-6c7c46",
+    "kind": "notice",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": "1 result(s) not listed here also rest on an input whose configured sensor reference "
+    'disagrees with it, so each is conditional on that sensor (a pass too): "AHU-1" '
+    "supply_air_control (ok)",
+}
+RC = "[F2@rule_run-6c7c46] [C1@rule_run-6c7c46]"
+
+
+@pytest.mark.parametrize(
+    "false,true",
+    [
+        (f"AHU-1 passes leaking valve {RC}.", f"AHU-1 faults on leaking valve {RC}."),
+        (f"AHU-1 fails supply air control {RC}.", f"AHU-1 passes supply air control {RC}."),
+        (f"AHU-1 passes the leaking-valve rule {RC}.", f"AHU-1 fails the leaking-valve rule {RC}."),
+    ],
+)
+def test_a_rule_in_words_is_that_rule(judge, false, true):
+    assert _verdict(judge, false, [F2, C1]) != "supported", false
+    assert _verdict(judge, true, [F2, C1]) == "supported", true
+
+
+CLAIM = {
+    "id": "A1@mv_summary-da68ea",
+    "kind": "claimed_figure",
+    "basis": "claimed",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": "The claim under check states 12%: the claim's own figure, not a measured or computed "
+    "result",
+}
+AC = "[F8@mv_summary-da68ea][A1@mv_summary-da68ea]"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        f"The measured 2.5% supports the claimed 12% {AC}.",
+        f"The measured savings back the claimed 12% {AC}.",
+        f"The 2.5% saving on METER-1 backs up the claim of 12% {AC}.",
+        f"The claim of 12% is borne out by METER-1 {AC}.",
+        f"The measured 2.5% matches the claimed 12% {AC}.",
+    ],
+)
+def test_agreeing_with_a_claim_is_confirming_it(judge, draft):
+    assert _verdict(judge, draft, [SAVING, CLAIM]) != "supported", draft
+
+
+def test_a_claim_said_as_the_claims_own_figure(judge):
+    assert _verdict(judge, f"The claim states 12% {AC}.", [SAVING, CLAIM]) == "supported"
+    draft = f"The measured 2.5% is below the claimed 12% {AC}."
+    assert _verdict(judge, draft, [SAVING, CLAIM]) == "supported"
