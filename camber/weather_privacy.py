@@ -676,10 +676,12 @@ def resolve_city(name: str) -> tuple[str, float, float]:
     when unambiguous, ``"Chicago"``. Local only; ``ValueError`` when unknown or ambiguous."""
     key = " ".join(str(name).strip().lower().split())
     if key in CITY_TABLE:
-        return (key, *CITY_TABLE[key])
+        lat, lon = CITY_TABLE[key]
+        return (key, lat, lon)
     hits = [k for k in CITY_TABLE if k.split(",")[0] == key]
     if len(hits) == 1:
-        return (hits[0], *CITY_TABLE[hits[0]])
+        lat, lon = CITY_TABLE[hits[0]]
+        return (hits[0], lat, lon)
     if len(hits) > 1:
         raise ValueError(f"city {name!r} is ambiguous: {', '.join(sorted(hits))}")
     raise ValueError(

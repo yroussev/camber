@@ -283,8 +283,8 @@ def coverage(ctx, arguments: dict) -> CapabilityResult:
                     {
                         "equip": equip,
                         "role": role,
-                        "start": max(a, w0).isoformat(),
-                        "end": min(b, w1).isoformat(),
+                        "start": (a if w0 is None else max(a, w0)).isoformat(),
+                        "end": (b if w1 is None else min(b, w1)).isoformat(),
                         "hours": round(h, 2),
                     }
                 )

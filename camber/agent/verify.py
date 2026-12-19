@@ -2445,8 +2445,8 @@ def _figure_words(
         # are its own words: "runs 100% of the time at a median 11% load": "median" is the 11%'s
         for x, y in zip(ats, ats[1:]):
             if x in seg and y in seg and clause[x] == clause[y]:
-                pre, post, *rest = seg[x]
-                seg[x] = (pre, post - seg[y][0], *rest)
+                pre, post, total_x, g_x, fams_x = seg[x]
+                seg[x] = (pre, post - seg[y][0], total_x, g_x, fams_x)
     out = []
     for q in p.qty:
         if q.at not in seg:

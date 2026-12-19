@@ -272,6 +272,7 @@ def rcx_report(ctx, arguments: dict) -> CapabilityResult:
     def _ids(key: str) -> list:
         iss = by_key.get(key)
         found = [getattr(iss, "root", None), *(getattr(iss, "members", None) or ())]
+        found = [f for f in found if f is not None]
         ids = [id_of[id(f)] for f in found if id(f) in id_of and f.rule in rule_set]
         return list(dict.fromkeys(ids))[:20]
 
