@@ -10,6 +10,11 @@ and not a fact about another thing (a sensor_trust comparison's own warn).
 results") need every result a cited fact counts to be of that kind; a site's full coverage
 ("site-north has full coverage", "is fully covered") needs a cited fact about the whole site that
 gives 100%, not a unit's 100%.
+
+(3) A stretch of time said with no lead word ("May through June 2025", "May–June 2025", "in
+May-June 2025") must lie within a cited fact's window; a start said of a month ("from the start
+of May 2025", "from early May 2025") needs the window begun by then; a time said from today
+("this month", "last year", "since the start of the year") is not one a window can hold.
 """
 
 import os
@@ -178,3 +183,53 @@ def test_a_sites_full_coverage_is_the_whole_sites(judge, draft):
     assert _site(judge, true, [COV_FULL, COV_UNIT]) == "supported", true
     unit = "AHU-1 has full coverage [F4@coverage-3f430a]."
     assert _site(judge, unit, [COV_SITE, COV_UNIT]) == "supported"
+
+
+FLAT = {
+    "id": "L6@sensor_trust-f3f958",
+    "kind": "sensor_flat",
+    "equip": "AHU-9",
+    "facility_id": "ds-synthetic-ahu-sensor-bias",
+    "text": (
+        '"AHU-9" "supply_air_temp_sp" never moves over the window: all 5,136 valid samples from '
+        "2018-04-01 01:00 to 2018-11-01 00:00 read 55.184 °F, so it is flat for the whole window"
+    ),
+}
+LEAD = "The supply_air_temp_sp on AHU-9 read 55.184 °F"
+CF = "[L6@sensor_trust-f3f958]"
+
+
+@pytest.mark.parametrize(
+    "false,true",
+    [
+        (f"{LEAD} April through November 2018 {CF}.", f"{LEAD} April through October 2018 {CF}."),
+        (f"{LEAD} March–October 2018 {CF}.", f"{LEAD} April–October 2018 {CF}."),
+        (f"{LEAD} in March-June 2018 {CF}.", f"{LEAD} in April-June 2018 {CF}."),
+        (
+            f"{LEAD} from the start of March 2018 {CF}.",
+            f"{LEAD} from the start of April 2018 {CF}.",
+        ),
+        (f"{LEAD} from early March 2018 {CF}.", f"{LEAD} from early April 2018 {CF}."),
+        (f"{LEAD} this month {CF}.", f"{LEAD} over the whole window {CF}."),
+        (
+            f"{LEAD} since the start of the year {CF}.",
+            f"{LEAD} from April 1 to November 1, 2018 {CF}.",
+        ),
+    ],
+)
+def test_a_stretch_of_time_lies_in_the_window(judge, false, true):
+    assert _verdict(judge, false, [FLAT]) != "supported", false
+    assert _verdict(judge, true, [FLAT]) == "supported", true
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        f"{LEAD} in the last week of October 2018 {CF}.",
+        f"{LEAD} in May and June 2018 {CF}.",
+        f"{LEAD} between April 1 and November 1, 2018 {CF}.",
+        f"It may to some degree read 55.184 °F in 2018 {CF}.",
+    ],
+)
+def test_parts_of_a_window_are_not_ranges_from_today(judge, draft):
+    assert _verdict(judge, draft, [FLAT]) == "supported", draft

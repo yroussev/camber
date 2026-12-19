@@ -5443,6 +5443,33 @@ _SPANS = (
             re.I,
         ),
     ),
+    (  # (#344) a range of months with its year and no lead, or after "in": "read 0 % May
+        # through June 2025", "May–June 2025", "in May-June 2025" (a range word, not "and")
+        "month_range",
+        re.compile(
+            rf"(?<![\w-])(?:in\s+)?({_MONTH_RX})\b(?:\s+(\d{{4}})(?![-/.]\d))?\s*(?:to|through|"
+            rf"thru|until|till|-|–|—)\s*({_MONTH_RX})\b\s+(\d{{4}})(?![-/.]\d)",
+            re.I,
+        ),
+    ),
+    (  # (#344) a time said from today with no lead: "this month", "last year", "since the start
+        # of the year" ("the last week of May" is a part of a window, not from today)
+        "relative",
+        re.compile(
+            r"\b(?:(?:this|last|past|current)\s+(year|month|week|quarter|summer|winter|season)\b"
+            r"(?!\s+of\b)(?!['’]s)|since\s+the\s+(?:start|beginning)\s+of\s+(?:the|this)\s+"
+            r"(year|month|week)\b)",
+            re.I,
+        ),
+    ),
+    (  # (#344) a start said of a month: "from the start of May 2025", "from early May 2025"
+        "month_start",
+        re.compile(
+            rf"\bfrom\s+(?:the\s+(?:very\s+)?(start|beginning)\s+of|(early))\s+({_MONTH_RX})\b"
+            r"\s+(\d{4})(?![-/.]\d)",
+            re.I,
+        ),
+    ),
     (  # (#342) a quarter: "throughout Q3 2018", "all of the third quarter"
         "quarter",
         re.compile(
@@ -5522,6 +5549,9 @@ def _span_need(kind: str, m) -> tuple:
         if (y1, m1) > (y2, m2):
             return ("none",)
         return ("range", date(y1, m1, 1), date(y2, m2, calendar.monthrange(y2, m2)[1]))
+    if kind == "month_start":  # (#344) by its first day, or by the tenth for "early"
+        mo, y = _MONTHS[m.group(3).lower()], int(m.group(4))
+        return ("starts", date(y, mo, 10 if m.group(2) else 1))
     if kind == "quarter":
         qn = (
             int(m.group(1))
@@ -5545,6 +5575,8 @@ def _holds(need: tuple, w: tuple) -> bool:
         return (b - a).days + 1 >= need[1]
     if need[0] == "range":
         return a <= need[1] and b >= need[2]
+    if need[0] == "starts":  # (#344) the window has begun by that day and runs past it
+        return a <= need[1] <= b
     if need[0] == "month":
         for y in range(a.year, b.year + 1):
             last = calendar.monthrange(y, need[1])[1]
