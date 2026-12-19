@@ -5672,6 +5672,14 @@ def _coverage_problems(vis: str, facts: list, p=None) -> list:
         own = [fc for fc in facts if n in _units(fc)]
         if not any(fc.full and not (window and fc.own_span) for fc in own):
             return [f"{said!r}: no cited fact gives {n!r} a coverage of 100%"]
+    site = _site_subject(p, facts, vis) if p is not None and not named else ""
+    if site:
+        # (#344) "site-north has full coverage": the whole site's, which a cited fact about the
+        # site gives (its mean over every point), not a unit's 100% ("AHU-1": 100.0%)
+        whole = [fc for fc in facts if fc.facility and not _units(fc)]
+        if not any(fc.full and not (window and fc.own_span) for fc in whole):
+            return [f"{said!r}: no cited fact gives the whole of {site!r} a coverage of 100%"]
+        return []
     if any(fc.full and not (window and fc.own_span) for fc in facts):
         return []
     if window and any(fc.full for fc in facts):
@@ -8816,6 +8824,11 @@ _COPULA = frozenset(
     "ran been has have".split()
 )
 _SITE_FILL = frozenset("all overall entirely fully largely mostly generally now still very".split())
+#: (#344) a site's results given as one kind: "site-north has only warnings", "ds-x returned
+#: only ok results", "the site shows only faults"
+_SITE_REPORT = frozenset(
+    "returned returns shows showed show reported reports produced produces gave gives got".split()
+)
 
 
 def _site_verdict(p: _Parsed, facts: list) -> tuple:
@@ -8834,11 +8847,13 @@ def _site_verdict(p: _Parsed, facts: list) -> tuple:
         return "", ""
     what = str(p.marks.get(t, t))
     y = x + 1
-    if y < n and toks[y][1].lower() in _COPULA:
+    if y < n and toks[y][1].lower() in _COPULA | _SITE_REPORT:
         y += 1
         if y < n and toks[y][1].lower() == "been":
             y += 1
     while y < n and toks[y][1].lower() in _SITE_FILL:
+        y += 1
+    if y < n and toks[y][1].lower() == "only":  # (#344) "has only warnings": every result is one
         y += 1
     if y < n:
         w = toks[y][1].lower()

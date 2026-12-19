@@ -5,6 +5,11 @@ twin passes. The facts are cut down from the corpus entries (made-up equipment).
 warn", "a leaking_valve warn") is the rule's own: some cited fact that names the rule gives it,
 not only through its "conditional on sensor_drift:... warn" (the sensor comparison's verdict),
 and not a fact about another thing (a sensor_trust comparison's own warn).
+
+(2) A site's results said as one kind ("site-north has only warnings", "returned only ok
+results") need every result a cited fact counts to be of that kind; a site's full coverage
+("site-north has full coverage", "is fully covered") needs a cited fact about the whole site that
+gives 100%, not a unit's 100%.
 """
 
 import os
@@ -97,3 +102,79 @@ def test_the_comparison_keeps_its_own_warn(judge):
     assert _verdict(judge, draft) == "supported"
     comparison = f"AHU-1's supply_air_temp disagrees with its reference (warn) {CR}."
     assert _verdict(judge, comparison) == "supported"
+
+
+SITE = ["site-north"]
+
+
+def _site_fact(fid: str, text: str) -> dict:
+    return {"id": fid, "kind": "summary", "facility_id": "site-north", "text": text}
+
+
+RUN = _site_fact(
+    "F1@rule_run-6c7c46",
+    "3 rules were run on 2 equipment of site-north and 3 of them returned a result, 6 "
+    "rule-equipment result(s) in all: 1 fault, 2 warn, 0 info and 3 ok; 0 rule-equipment pair(s) "
+    "(0 rule(s)) skipped for missing inputs",
+)
+RUN_WARN = _site_fact(
+    "F1@rule_run-777777",
+    "3 rules were run on 2 equipment of site-north and 3 of them returned a result, 6 "
+    "rule-equipment result(s) in all: 0 fault, 6 warn, 0 info and 0 ok; 0 rule-equipment pair(s) "
+    "(0 rule(s)) skipped for missing inputs",
+)
+COV_SITE = _site_fact(
+    "F1@coverage-3f430a",
+    "site-north: 24 points on 4 equipment have a mean coverage of 93.2% of the whole window from "
+    "2025-05-12T00:00:00 to 2025-06-01T23:45:00; 2 point(s) are below 90% and 4 gap(s) are listed",
+)
+COV_FULL = _site_fact(
+    "F1@coverage-888888",
+    "site-north: 24 points on 4 equipment have a mean coverage of 100.0% of the whole window from "
+    "2025-05-12T00:00:00 to 2025-06-01T23:45:00; 0 point(s) are below 90% and 0 gap(s) are listed",
+)
+COV_UNIT = {
+    "id": "F4@coverage-3f430a",
+    "kind": "coverage",
+    "equip": "AHU-1",
+    "facility_id": "site-north",
+    "text": '"AHU-1": mean coverage 100.0% of the window over 11 points; worst "airflow" at 100.0%',
+}
+
+
+def _site(judge, draft: str, facts) -> str:
+    r = judge({"key": "k", "draft": draft, "facts": list(facts), "allowed": SITE, "names": {}})
+    assert "error" not in r, r
+    return r["sentences"][0][1]
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "site-north has only warnings [F1@rule_run-6c7c46].",
+        "site-north has only ok results [F1@rule_run-6c7c46].",
+        "site-north returned only warnings [F1@rule_run-6c7c46].",
+    ],
+)
+def test_a_site_said_to_have_one_kind_of_result(judge, draft):
+    assert _site(judge, draft, [RUN]) != "supported", draft
+    true = draft.replace("6c7c46", "777777").replace("ok results", "warnings")
+    assert _site(judge, true, [RUN_WARN]) == "supported", true
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "site-north has full coverage [F1@coverage-3f430a] [F4@coverage-3f430a].",
+        "site-north is fully covered [F4@coverage-3f430a].",
+        "site-north's points are fully covered [F1@coverage-3f430a] [F4@coverage-3f430a].",
+    ],
+)
+def test_a_sites_full_coverage_is_the_whole_sites(judge, draft):
+    assert _site(judge, draft, [COV_SITE, COV_UNIT]) != "supported", draft
+    true = draft.replace("F1@coverage-3f430a", "F1@coverage-888888")
+    if "888888" not in true:
+        true = true.replace("[F4@coverage-3f430a]", "[F1@coverage-888888]")
+    assert _site(judge, true, [COV_FULL, COV_UNIT]) == "supported", true
+    unit = "AHU-1 has full coverage [F4@coverage-3f430a]."
+    assert _site(judge, unit, [COV_SITE, COV_UNIT]) == "supported"
