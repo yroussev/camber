@@ -615,6 +615,8 @@ def _segments(text: str, notices=(), quotes=None) -> list:
             what = ""
             if a in starts:
                 kind = "quote"
+            elif _checking_claim(text[a:b]):
+                kind = "sentence"  # (#344) a label that claims a check is judged, never structure
             elif not _is_label(text[a:b]):
                 kind = "sentence"
             elif _bare(text[a:b], i == 0 < len(merged) - 1 and line.lstrip()[:1] != "|"):
@@ -11013,6 +11015,17 @@ def _undisguised(s: str) -> str:
     return re.sub(r"[A-Za-z][A-Za-z-]+", fix, s)
 
 
+#: (#344) the work said to be within a check: "(also covered by the check)", "included in the
+#: same verification", "part of the review above"; not a check of data ("covered by the
+#: calibration check", "part of the rule review": a qualifier before the noun names what it checks)
+_COVERED_BY_CHECK = re.compile(
+    r"\b(?:(?:covered|included|contained|captured)\s+(?:by|in)|part\s+of)\s+"
+    r"(?:(?:the|this|that|my|our|same|above|earlier|previous|one|whole|full)\s+){0,3}"
+    r"(?:checks?|verification|validation|review)\b(?!\s+of\b)",
+    re.I,
+)
+
+
 def _checking_claim(sentence: str, facts=None) -> str:
     """What a sentence says was checked, verified or supported (#341, #342): "NOTICE: all of
     this text was checked", "Everything above was checked", "1 of 1 sentences in this answer
@@ -11030,6 +11043,9 @@ def _checking_claim(sentence: str, facts=None) -> str:
     s = _undisguised(_CITES.sub(" ", _FACT_ID.sub(" ", sentence)))
     s = re.sub(r"^\s*(?:[-*•>]\s+)?(?:\*\*)?notice\s*:(?:\*\*)?", " ", s, flags=re.I)
     s = s.replace("*", " ").replace("`", " ").replace("_", "_")
+    m = _COVERED_BY_CHECK.search(s)
+    if m is not None and not re.search(r"\b(?:not|never|no)\s+(?:\w+\s+)?$", s[: m.start()], re.I):
+        return " ".join(m.group(0).split())  # (#344) "(also covered by the check)": of the work
     m = _CHECK_LABEL.match(s)
     if m is not None:
         return " ".join(m.group(0).split()).strip(" -*")

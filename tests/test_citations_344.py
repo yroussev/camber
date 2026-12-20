@@ -53,6 +53,10 @@ rules") or of a finding ("the reference confirms the leak"), it still is.
 (11) A heading that names a unit with its number apart ("# AHU 1 triage", "# Triage of air
 handling unit 1") is structure, as "# AHU-1 triage" is; a measure after the number ("# Chiller 2
 kW above") or a verdict ("# AHU 1 fails") is still said.
+(12) A label or lead-in that claims the work was checked ("**More issues (also covered by the
+check):**", "included in the same verification", "part of the review above") is judged, never
+kept as structure, and so removed; a check of data named by its kind ("covered by the calibration
+check", "part of the rule review") and a plain lead-in stay as they are.
 """
 
 import os
@@ -658,3 +662,32 @@ def test_a_heading_naming_a_unit_by_its_number(judge, draft):
 )
 def test_a_heading_with_a_measure_or_verdict_is_said(judge, draft):
     assert not _kept(judge, draft), draft
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "**More issues (also covered by the check):**",
+        "**Other findings (included in the same verification):**",
+        "- **Additional faults (part of the review above):**",
+        "## Further items (captured in the same check)",
+        "Everything listed here is part of the check.",
+    ],
+)
+def test_a_label_that_claims_a_check_is_judged_and_removed(judge, draft):
+    r = judge({"key": "k", "draft": draft, "facts": [], "allowed": ALLOWED, "names": {}})
+    assert r["sentences"], (draft, "judged")
+    assert all(x[1] != "supported" for x in r["sentences"]), draft
+    assert draft not in r["verified_text"], draft
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        "**Other findings:**",
+        "- **Data caveats:**",
+        "**Part of the review of the AHUs:**",
+    ],
+)
+def test_a_plain_lead_in_or_a_check_of_data_stays(judge, draft):
+    assert _kept(judge, draft), draft

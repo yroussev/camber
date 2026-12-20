@@ -81,6 +81,8 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
   confirmed that it reads high"), and headings that name a unit with its number apart ("# AHU 1
   triage"). Claims of checking the text, the work or the writer, and statuses ("Checked by the
   rules"), are still removed. The corpus now passes 3811 entries, with 148 known gaps left.
+  A label or lead-in that claims the work was checked ("**More issues (also covered by the
+  check):**", "part of the review above") is now judged and removed; it was kept as structure.
 
 ## [0.113.0] — 2026-12-06
 
