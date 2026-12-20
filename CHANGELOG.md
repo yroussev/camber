@@ -15,7 +15,13 @@ Releases before 0.110.0 are archived under [`docs/changelog/`](docs/changelog/in
 - [0.60.0 to 0.89.0](docs/changelog/changelog-0.60-0.89.md)
 - [0.1.0 to 0.59.0](docs/changelog/changelog-0.1-0.59.md)
 
-## [Unreleased]
+## [0.114.0] — 2026-12-19
+
+**0.114: `camber a2a` streams and per-peer scopes; `check_citations` removes almost no true sentences; RMV2.0's savings band uses its out-of-sample error, and hourly savings gain a drift band (#280, #344, #346).** `camber a2a` streams a task's events over SSE (`SendStreamingMessage`, `SubscribeToTask`), takes one bearer token per peer with its own facility scope (`--peers FILE`), and gains the `mv-savings` and `sensor-trust` skills (#280 phase 2, provisional). `check_citations` closes 93 of its corpus's 241 known gaps; on a fresh held-out batch of 400 host drafts it removed 0.5 % of true cited sentences (0.112: 10.7 %; 25.1 % for drafts written without the citation instructions), kept 3.6 % of false ones (0.112: 4.5 %), kept no claim of checking and showed no declined false sentence (#344). `towt_savings_hourly(model="towt_rmv2")` gives its band and G14 gate the error of a blocked out-of-sample fit, and `band="drift"` adds the baseline's drift to either hourly model's band, which on BDG2 covered a zero saving 83-87 % of the time at nominal 90 % (#346). Bands whose degrees of freedom fall between t-table rows now use the exact t.
+
+**Behaviour changes:** with `model="towt_rmv2"` bands are wider and fewer baselines meet the G14 gate; bands at a df between table rows widen by 0.25-7 %, and `SavingsResult` gains `df`; `check_citations` removes some sentences it kept (claims of checking in labels and lead-ins, and the forms in Fixed) and keeps some it removed. `camber a2a` with `--peers` generates no token and refuses `CAMBER_A2A_TOKEN`.
+
+**Known issues, for 0.115:** `check_citations` still misses its false-kept target (at most 1 % at the 95 % upper bound; 0.114's held-out bound is 11.5 %, wide because hosts now write few false sentences), and 148 known gaps remain in its corpus (#344). RMV2.0 is still not the default: its G14 band covers a zero saving 19 % of the time, against 20 % for CAMBER's TOWT.
 
 ### Changed
 - **RMV2.0's savings band and G14 gate use its out-of-sample error (#346).** Its local fits follow

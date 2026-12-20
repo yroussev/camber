@@ -509,11 +509,14 @@ Version numbers are given only where a release is already planned.
     - [x] #343 MCP errors and failed A2A tasks carry the notices that apply;
     - [x] #323 a stuck sensor no longer stops `camber report`;
     - [x] the LBNL RMV2.0 TOWT is the recommended hourly baseline (opt-in `model="towt_rmv2"`).
+  - **0.114 — A2A streams and peers, the citation checker on a fresh batch, the RMV2.0 band** (released 2026-12-19). Closes #280, #346:
+    - [x] #280 phase 2: SSE streams, per-peer tokens and facility scopes, the `mv-savings` and `sensor-trust` skills;
+    - [x] #344 progress: 93 corpus gaps closed; held out, 0.5% of true cited sentences removed (target 10% met), 3.6% of false ones kept (target 1% at the upper bound not met);
+    - [x] #346 RMV2.0's band and gate on its out-of-sample error, and an opt-in drift band for hourly savings.
 - **open-fdd integration (#22):** items 1–4 are built for 0.99 (above), at the file and process
   boundary; the shared findings format and the crosswalk stay drafts until the open-fdd
   maintainers have reviewed them.
-- **Next — 0.114:** the citation checker's open forms toward its targets (#344: at most 1% false kept, 10% true removed), and calibrating the RMV2.0 savings band. MCP Tasks (#279) is not scheduled yet.
-  - [ ] #280 phase 2: streaming, per-peer facility scopes, more skills.
+- **Next — 0.115:** the citation checker's false-kept target (#344: at most 1% at the 95% upper bound) and its 148 open corpus gaps. MCP Tasks (#279) is not scheduled yet.
 
 
 ## Road to 1.0
